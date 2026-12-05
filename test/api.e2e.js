@@ -71,6 +71,13 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: ckId, qty: 1, start: today, end: today, borrower: 'Cubs', checkOut: true }], today }); const ckb = r.booking.id;
   r = await leader('/api/op', { op: 'returnBooking', args: [ckb, { qty: 1 }], today }); assert(!r.ok && /checklist/.test(r.error)); ok('return refused without the compulsory checklist');
   r = await leader('/api/op', { op: 'returnBooking', args: [ckb, { qty: 1, checks: [true, true] }], today }); assert(r.ok); ok('return allowed once the checklist is ticked');
+  // bundles via the API
+  r = await leader('/api/op', { op: 'saveItem', args: [{ name: 'Sleeping bag', total: 4, bundle: 'Sleeping kit' }], today }); assert(r.ok);
+  r = await leader('/api/op', { op: 'saveItem', args: [{ name: 'Sleeping bag liner', total: 2, bundle: 'Sleeping kit' }], today });
+  const bagId = r.state.items.find(i => i.name === 'Sleeping bag').id, linId = r.state.items.find(i => i.name === 'Sleeping bag liner').id;
+  r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: bagId, qty: 3, start: '2027-04-01', end: '2027-04-02', borrower: 'Cubs' }], today }); assert(!r.ok && /liner/.test(r.error)); ok('bundle: short companion refuses the whole booking');
+  r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: bagId, qty: 2, start: '2027-04-01', end: '2027-04-02', borrower: 'Cubs' }], today }); assert(r.ok && r.bookings.length === 2); ok('bundle: booking a bag books the liner');
+  r = await leader('/api/op', { op: 'cancelBooking', args: [r.booking.id], today }); assert(r.ok && r.count === 2); ok('bundle: cancelling cancels both');
   // mass check-out / mass return
   r = await leader('/api/op', { op: 'createBookings', args: [{ borrower: 'Mass', start: today, end: today, lines: [{ itemId: id, qty: 1 }, { itemId: stoveId, qty: 2 }] }], today }); assert(r.ok);
   const mids = r.bookings.map(b => b.id);

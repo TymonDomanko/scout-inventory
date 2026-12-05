@@ -147,7 +147,7 @@
     if (!it) { it = { id: uid(), issues: [], tasks: [], history: [] }; s.items.push(it); log(s, `Added ${name} (×${total})`, today); }
     Object.assign(it, { name, code: (data.code || '').trim(), category: (data.category || '').trim(),
       location: (data.location || '').trim(), total, minLevel: parseInt(data.minLevel, 10) || 0,
-      checklist: (data.checklist || '').trim(), checklistRequired: required, notes: (data.notes || '').trim() });
+      checklist: (data.checklist || '').trim(), checklistRequired: required, bundle: String(data.bundle || '').trim().replace(/\s+/g, ' ').slice(0, 40), notes: (data.notes || '').trim() });
     return { ok: true, item: it };
   }
   function deleteItem(s, id, today) {
@@ -158,7 +158,7 @@
     s.bookings = s.bookings.filter(b => b.itemId !== id);
     log(s, `Deleted ${it.name}`, today); return { ok: true };
   }
-  function createBooking(s, d, today) {
+  function createBookingRaw(s, d, today) {
     const it = s.items.find(i => i.id === d.itemId);
     if (!it) return { ok: false, error: 'Choose an item.' };
     const qty = parseInt(d.qty, 10);
@@ -289,6 +289,17 @@
     return [];
   }
 
+  /* ---------- bundles: items with the same bundle name are always booked together, in equal numbers ---------- */
+  const bundleKey = it => String((it && it.bundle) || '').trim().toLowerCase();
+  const bundleMembers = (s, it) => { const k = bundleKey(it); return k ? s.items.filter(i => i.id !== it.id && bundleKey(i) === k) : []; };
+  // A single booking for a bundled item books its companions too.
+  function createBooking(s, d, today) {
+    const it = s.items.find(i => i.id === d.itemId), qty = parseInt(d.qty, 10);
+    if (!it || !bundleMembers(s, it).length || !(qty >= 1)) return createBookingRaw(s, d, today);
+    const r = createBookings(s, Object.assign({}, d, { lines: [{ itemId: it.id, qty }] }), today);
+    return r.ok ? { ok: true, booking: r.bookings.find(b => b.itemId === it.id), bookings: r.bookings } : r;
+  }
+
   // Book several items at once for the same who/when. All-or-nothing: if any line can't be
   // satisfied nothing is booked. d = { assign|borrower, start, end, purpose, lines: [{itemId, qty}] }
   function createBookings(s, d, today) {
@@ -299,19 +310,32 @@
       if (ex) ex.qty += q; else lines.push({ itemId: l.itemId, qty: q });
     }
     if (!lines.length) return { ok: false, error: 'Choose at least one item.' };
-    const make = (st, l) => createBooking(st, { itemId: l.itemId, qty: l.qty, start: d.start, end: d.end, borrower: d.borrower, assign: d.assign, purpose: d.purpose, checkOut: d.checkOut }, today);
+    for (const l of lines.slice()) { // bundled items bring their companions, in equal numbers
+      const it = s.items.find(i => i.id === l.itemId); if (!it) continue;
+      for (const m of bundleMembers(s, it)) {
+        const ex = lines.find(x => x.itemId === m.id);
+        if (!ex) lines.push({ itemId: m.id, qty: l.qty });
+        else if (ex.qty !== l.qty) return { ok: false, error: `${it.name} and ${m.name} are a bundle ("${it.bundle}") and must be booked in equal numbers (${l.qty} vs ${ex.qty}).` };
+      }
+    }
+    const make = (st, l) => createBookingRaw(st, { itemId: l.itemId, qty: l.qty, start: d.start, end: d.end, borrower: d.borrower, assign: d.assign, purpose: d.purpose, checkOut: d.checkOut }, today);
     const trial = JSON.parse(JSON.stringify(s));
     for (const l of lines) {
       const r = make(trial, l);
       if (!r.ok) { const it = s.items.find(i => i.id === l.itemId); return { ok: false, error: (it ? it.name + ': ' : '') + r.error }; }
     }
     const bookings = lines.map(l => make(s, l).booking);
+    const groups = {}; // remember which bookings belong together so they can be cancelled together
+    for (const b of bookings) { const k = bundleKey(s.items.find(i => i.id === b.itemId)); if (k) (groups[k] = groups[k] || []).push(b); }
+    for (const g of Object.values(groups)) if (g.length > 1) { const id = uid(); g.forEach(b => { b.bundleGroup = id; }); }
     return { ok: true, count: bookings.length, bookings };
   }
   function cancelBooking(s, id, today) {
     const b = s.bookings.find(x => x.id === id);
     if (!b || b.status !== 'booked') return { ok: false, error: 'Only bookings not yet collected can be cancelled.' };
-    b.status = 'cancelled'; log(s, `Cancelled booking for ${b.borrower}`, today); return { ok: true };
+    const all = b.bundleGroup ? s.bookings.filter(x => x.bundleGroup === b.bundleGroup && x.status === 'booked') : [b]; // its bundle partners go too
+    all.forEach(x => { x.status = 'cancelled'; });
+    log(s, `Cancelled booking for ${b.borrower}` + (all.length > 1 ? ` (${all.length} bundled items)` : ''), today); return { ok: true, count: all.length };
   }
   function checkOut(s, id, today) {
     const b = s.bookings.find(x => x.id === id);
@@ -398,7 +422,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { bundleMembers, bundleKey, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };
