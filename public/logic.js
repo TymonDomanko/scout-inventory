@@ -9,7 +9,7 @@
   const diffDays = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-  const newState = () => ({ items: [], bookings: [], log: [], settings: { soonDays: 7, notify: false } });
+  const newState = () => ({ items: [], bookings: [], log: [], patrols: [], events: [], settings: {} });
 
   /* ---------- stock levels ---------- */
   // Units currently out of service because of unresolved issues.
@@ -162,15 +162,102 @@
     if (!(qty >= 1)) return { ok: false, error: 'Quantity must be at least 1.' };
     if (!d.start || !d.end) return { ok: false, error: 'Choose start and end dates.' };
     if (d.end < d.start) return { ok: false, error: 'End date is before the start date.' };
-    if (!(d.borrower || '').trim()) return { ok: false, error: 'Who is borrowing it?' };
+    let borrower = (d.borrower || '').trim(), assign = null;
+    if (d.assign && d.assign.type && d.assign.type !== 'other') {
+      const a = d.assign;
+      assign = { type: a.type };
+      if (a.type === 'patrol') assign.patrolId = a.patrolId;
+      else if (a.type === 'event') assign.eventId = a.eventId;
+      else if (a.type === 'eventPatrol') { assign.eventId = a.eventId; assign.epId = a.epId; }
+      else return { ok: false, error: 'Choose who it is for.' };
+      borrower = labelFor(s, assign);
+      if (!borrower) return { ok: false, error: 'That patrol or event no longer exists.' };
+    }
+    if (!borrower) return { ok: false, error: 'Who is borrowing it?' };
     const av = available(it, s.bookings, d.start, d.end, today);
     if (qty > av) return { ok: false, error: `Only ${Math.max(av, 0)} of ${it.name} available for those dates.` };
-    const b = { id: uid(), itemId: it.id, qty, start: d.start, end: d.end, borrower: d.borrower.trim(),
+    const b = { id: uid(), itemId: it.id, qty, start: d.start, end: d.end, borrower, assign,
       purpose: (d.purpose || '').trim(), status: 'booked', returned: 0, created: today, createdBy: s.actor || '' };
     s.bookings.push(b);
     log(s, `Booked ${qty}× ${it.name} for ${b.borrower} (${b.start} → ${b.end})`, today);
     return { ok: true, booking: b };
   }
+  /* ---------- patrols & events ---------- */
+  // Patrols are standing groups. Events can have their own patrols ("event patrols"), each with members.
+  const ensure = s => { s.patrols = s.patrols || []; s.events = s.events || []; return s; };
+  function parseMembers(m) {
+    const arr = Array.isArray(m) ? m : String(m || '').split(/[\n,]+/), out = [];
+    for (const x of arr) { const t = String(x).trim().slice(0, 60); if (t && !out.some(o => o.toLowerCase() === t.toLowerCase())) out.push(t); }
+    return out.slice(0, 40);
+  }
+  function labelFor(s, a) {
+    ensure(s);
+    if (!a) return '';
+    if (a.type === 'patrol') { const p = s.patrols.find(x => x.id === a.patrolId); return p ? p.name : ''; }
+    const e = s.events.find(x => x.id === a.eventId); if (!e) return '';
+    if (a.type === 'event') return e.name;
+    const ep = (e.patrols || []).find(x => x.id === a.epId);
+    return ep ? e.name + ' – ' + ep.name : '';
+  }
+  function refreshLabels(s) {
+    for (const b of s.bookings) if (b.assign) { const l = labelFor(s, b.assign); if (l) b.borrower = l; }
+  }
+  const activeFor = (s, f) => s.bookings.some(b => (b.status === 'booked' || b.status === 'out') && b.assign && f(b.assign));
+  const cleanName = n => String(n || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  function savePatrol(s, d, today) {
+    ensure(s); const name = cleanName(d.name);
+    if (!name) return { ok: false, error: 'Give the patrol a name.' };
+    if (s.patrols.some(p => p.id !== d.id && p.name.toLowerCase() === name.toLowerCase())) return { ok: false, error: 'A patrol with that name already exists.' };
+    let p = d.id && s.patrols.find(x => x.id === d.id);
+    if (!p) { p = { id: uid() }; s.patrols.push(p); log(s, `Added patrol ${name}`, today); }
+    p.name = name; p.members = parseMembers(d.members); refreshLabels(s);
+    return { ok: true, id: p.id };
+  }
+  function deletePatrol(s, id, today) {
+    ensure(s); const p = s.patrols.find(x => x.id === id); if (!p) return { ok: false, error: 'Not found' };
+    if (activeFor(s, a => a.patrolId === id)) return { ok: false, error: 'This patrol has items booked or out. Return or cancel those first.' };
+    s.patrols = s.patrols.filter(x => x.id !== id); log(s, `Removed patrol ${p.name}`, today); return { ok: true };
+  }
+  function saveEvent(s, d, today) {
+    ensure(s); const name = cleanName(d.name);
+    if (!name) return { ok: false, error: 'Give the event a name.' };
+    if (s.events.some(e => e.id !== d.id && e.name.toLowerCase() === name.toLowerCase())) return { ok: false, error: 'An event with that name already exists.' };
+    const start = d.start || '', end = d.end || '';
+    if (start && end && end < start) return { ok: false, error: 'End date is before the start date.' };
+    let e = d.id && s.events.find(x => x.id === d.id);
+    if (!e) { e = { id: uid(), patrols: [] }; s.events.push(e); log(s, `Added event ${name}`, today); }
+    e.name = name; e.start = start; e.end = end || start; refreshLabels(s);
+    return { ok: true, id: e.id };
+  }
+  function deleteEvent(s, id, today) {
+    ensure(s); const e = s.events.find(x => x.id === id); if (!e) return { ok: false, error: 'Not found' };
+    if (activeFor(s, a => a.eventId === id)) return { ok: false, error: 'This event has items booked or out. Return or cancel those first.' };
+    s.events = s.events.filter(x => x.id !== id); log(s, `Removed event ${e.name}`, today); return { ok: true };
+  }
+  function saveEventPatrol(s, d, today) {
+    ensure(s); const e = s.events.find(x => x.id === d.eventId); if (!e) return { ok: false, error: 'Choose an event.' };
+    const name = cleanName(d.name);
+    if (!name) return { ok: false, error: 'Give the patrol a name.' };
+    e.patrols = e.patrols || [];
+    if (e.patrols.some(p => p.id !== d.id && p.name.toLowerCase() === name.toLowerCase())) return { ok: false, error: 'This event already has a patrol with that name.' };
+    let p = d.id && e.patrols.find(x => x.id === d.id);
+    if (!p) { p = { id: uid() }; e.patrols.push(p); log(s, `Added patrol ${name} to ${e.name}`, today); }
+    p.name = name; p.members = parseMembers(d.members); refreshLabels(s);
+    return { ok: true, id: p.id };
+  }
+  function deleteEventPatrol(s, eventId, id, today) {
+    ensure(s); const e = s.events.find(x => x.id === eventId); const p = e && (e.patrols || []).find(x => x.id === id);
+    if (!p) return { ok: false, error: 'Not found' };
+    if (activeFor(s, a => a.epId === id)) return { ok: false, error: 'This patrol has items booked or out. Return or cancel those first.' };
+    e.patrols = e.patrols.filter(x => x.id !== id); log(s, `Removed patrol ${p.name} from ${e.name}`, today); return { ok: true };
+  }
+  function membersFor(s, a) {
+    ensure(s); if (!a) return [];
+    if (a.type === 'patrol') { const p = s.patrols.find(x => x.id === a.patrolId); return p ? p.members || [] : []; }
+    if (a.type === 'eventPatrol') { const e = s.events.find(x => x.id === a.eventId); const p = e && (e.patrols || []).find(x => x.id === a.epId); return p ? p.members || [] : []; }
+    return [];
+  }
+
   function cancelBooking(s, id, today) {
     const b = s.bookings.find(x => x.id === id);
     if (!b || b.status !== 'booked') return { ok: false, error: 'Only bookings not yet collected can be cancelled.' };
@@ -238,6 +325,7 @@
 
   const api = { FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, cancelBooking, checkOut,
-    returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask };
+    returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
+    savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, labelFor, membersFor, parseMembers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScoutLogic = api;
 })(typeof window !== 'undefined' ? window : globalThis);

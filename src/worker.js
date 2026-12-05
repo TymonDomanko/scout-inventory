@@ -19,6 +19,7 @@ const RANK = { viewer: 0, leader: 1, admin: 2 };
 const OPS = {
   saveItem: 'leader', createBooking: 'leader', cancelBooking: 'leader', checkOut: 'leader', returnBooking: 'leader',
   reportIssue: 'leader', resolveIssue: 'leader', addTask: 'leader', deleteTask: 'leader', completeTask: 'leader',
+  savePatrol: 'leader', deletePatrol: 'leader', saveEvent: 'leader', deleteEvent: 'leader', saveEventPatrol: 'leader', deleteEventPatrol: 'leader',
   deleteItem: 'admin', replaceState: 'admin',
 };
 const MAX_JSON = 1800000; // D1 rows are limited to 2 MB
@@ -90,7 +91,8 @@ async function applyOp(env, user, op, args, today) {
     if (op === 'replaceState') {
       const n = args[0];
       if (!n || !Array.isArray(n.items) || !Array.isArray(n.bookings)) return fail('That is not a valid backup.');
-      state.items = n.items; state.bookings = n.bookings; state.log = Array.isArray(n.log) ? n.log.slice(0, 500) : [];
+      state.items = n.items; state.bookings = n.bookings;
+      state.patrols = Array.isArray(n.patrols) ? n.patrols : []; state.events = Array.isArray(n.events) ? n.events : []; state.log = Array.isArray(n.log) ? n.log.slice(0, 500) : [];
       state.actor = user.name; res = { ok: true };
       state.log.unshift({ t: today, msg: 'Data replaced (import/reset)', who: user.name });
     } else {

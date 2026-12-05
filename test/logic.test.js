@@ -102,4 +102,34 @@ t('cannot delete item with active bookings; cancel works', () => {
   assert(L.cancelBooking(s, b.id, T).ok);
   assert(L.deleteItem(s, tents.id, T).ok);
 });
+t('patrols, events and event patrols can be assigned items', () => {
+  const { s, tents } = mk();
+  const p = L.savePatrol(s, { name: 'Eagles', members: 'Sam, Jo\nSam\n  Lee ' }, T);
+  assert(p.ok); assert.deepStrictEqual(s.patrols[0].members, ['Sam', 'Jo', 'Lee']);
+  assert(!L.savePatrol(s, { name: 'eagles' }, T).ok);
+  const ev = L.saveEvent(s, { name: 'Summer Camp', start: '2026-12-10', end: '2026-12-14' }, T);
+  assert(!L.saveEvent(s, { name: 'X', start: '2026-12-10', end: '2026-12-01' }, T).ok);
+  const ep = L.saveEventPatrol(s, { eventId: ev.id, name: 'Owls', members: ['Al', 'Bea'] }, T);
+  assert(!L.saveEventPatrol(s, { eventId: ev.id, name: 'OWLS' }, T).ok);
+  const mk3 = (assign, qty) => L.createBooking(s, { itemId: tents.id, qty, start: '2026-12-10', end: '2026-12-11', assign }, T);
+  const b1 = mk3({ type: 'patrol', patrolId: p.id }, 1); assert(b1.ok && b1.booking.borrower === 'Eagles');
+  const b2 = mk3({ type: 'event', eventId: ev.id }, 1); assert(b2.booking.borrower === 'Summer Camp');
+  const b3 = mk3({ type: 'eventPatrol', eventId: ev.id, epId: ep.id }, 1); assert(b3.booking.borrower === 'Summer Camp – Owls');
+  assert.deepStrictEqual(L.membersFor(s, b3.booking.assign), ['Al', 'Bea']);
+  assert(!mk3({ type: 'patrol', patrolId: 'nope' }, 1).ok);
+  assert(!L.createBooking(s, { itemId: tents.id, qty: 1, start: T, end: T }, T).ok); // still needs a borrower
+  // renaming flows through to bookings; deleting is blocked while in use
+  L.saveEvent(s, { id: ev.id, name: 'Winter Camp', start: '2026-12-10', end: '2026-12-14' }, T);
+  assert.strictEqual(b3.booking.borrower, 'Winter Camp – Owls');
+  assert(!L.deleteEventPatrol(s, ev.id, ep.id, T).ok);
+  assert(!L.deleteEvent(s, ev.id, T).ok);
+  assert(!L.deletePatrol(s, p.id, T).ok);
+  [b1, b2, b3].forEach(b => L.cancelBooking(s, b.booking.id, T));
+  assert(L.deleteEventPatrol(s, ev.id, ep.id, T).ok && L.deleteEvent(s, ev.id, T).ok && L.deletePatrol(s, p.id, T).ok);
+  assert.strictEqual(b3.booking.borrower, 'Winter Camp – Owls'); // history keeps its label
+});
+t('old data without patrols/events still works', () => {
+  const s = { items: [], bookings: [], log: [], settings: {} };
+  assert(L.savePatrol(s, { name: 'Hawks' }, T).ok && s.patrols.length === 1);
+});
 console.log(n + ' tests passed');
