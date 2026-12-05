@@ -130,7 +130,7 @@
   }
 
   /* ---------- operations (mutate state, return {ok, error}) ---------- */
-  const log = (s, msg, today) => { s.log.unshift({ t: today, msg }); if (s.log.length > 500) s.log.length = 500; };
+  const log = (s, msg, today) => { s.log.unshift({ t: today, msg, who: s.actor || '' }); if (s.log.length > 500) s.log.length = 500; };
   const nameTaken = (s, name, exceptId) =>
     s.items.some(i => i.id !== exceptId && i.name.trim().toLowerCase() === name.trim().toLowerCase());
 
@@ -166,7 +166,7 @@
     const av = available(it, s.bookings, d.start, d.end, today);
     if (qty > av) return { ok: false, error: `Only ${Math.max(av, 0)} of ${it.name} available for those dates.` };
     const b = { id: uid(), itemId: it.id, qty, start: d.start, end: d.end, borrower: d.borrower.trim(),
-      purpose: (d.purpose || '').trim(), status: 'booked', returned: 0, created: today };
+      purpose: (d.purpose || '').trim(), status: 'booked', returned: 0, created: today, createdBy: s.actor || '' };
     s.bookings.push(b);
     log(s, `Booked ${qty}× ${it.name} for ${b.borrower} (${b.start} → ${b.end})`, today);
     return { ok: true, booking: b };
@@ -223,6 +223,11 @@
     it.tasks.push({ id: uid(), name: name.trim(), everyDays, added: today, lastDone: '' });
     log(s, `Maintenance task added: ${it.name} – ${name.trim()}`, today); return { ok: true };
   }
+  function deleteTask(s, itemId, taskId, today) {
+    const it = s.items.find(i => i.id === itemId);
+    if (!it || !it.tasks.some(t => t.id === taskId)) return { ok: false, error: 'Not found' };
+    it.tasks = it.tasks.filter(t => t.id !== taskId); log(s, `Removed regular task from ${it.name}`, today); return { ok: true };
+  }
   function completeTask(s, itemId, taskId, note, today) {
     const it = s.items.find(i => i.id === itemId); const t = it && it.tasks.find(x => x.id === taskId);
     if (!t) return { ok: false, error: 'Not found' };
@@ -233,6 +238,6 @@
 
   const api = { FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, cancelBooking, checkOut,
-    returnBooking, reportIssue, resolveIssue, addTask, completeTask };
+    returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScoutLogic = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -49,3 +49,7 @@ dialog::backdrop{background:#0006}
 #toast.show{opacity:1}
 @media(max-width:600px){.cal .d{min-height:62px}.chip{font-size:.62rem}.two{grid-template-columns:1fr}}
 @media print{header,button{display:none}}
+
+header .sp{flex:1}#who .tag{background:rgba(255,255,255,.25);color:#fff}
+.auth{max-width:420px;margin:2rem auto}
+body.viewer [data-act=newbooking],body.viewer [data-act=checkout],body.viewer [data-act=return],body.viewer [data-act=cancel],body.viewer [data-act=additem],body.viewer [data-act=edititem],body.viewer [data-act=addtask],body.viewer [data-act=issue],body.viewer [data-act=taskdone],body.viewer [data-act=taskdel],body.viewer [data-act=resolve]{display:none}

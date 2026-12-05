@@ -1,21 +1,47 @@
 (function () {
   'use strict';
   const L = window.ScoutLogic;
-  const KEY = 'scoutInv.v1';
+  const PREFS = 'scoutInv.prefs';
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const todayStr = () => L.toISO(new Date());
   const fd = s => s ? L.parse(s).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
 
-  let S = load();
+  let S = null, version = 0, me = null, groupName = '', needsSetup = false, authMode = '', admData = null, busy = false;
+  const prefs = Object.assign({ soonDays: 7, notify: false }, JSON.parse(localStorage.getItem(PREFS) || '{}'));
+  const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify(prefs));
+  const can = () => me && me.role !== 'viewer';
+  const isAdmin = () => me && me.role === 'admin';
+  async function api(path, body) {
+    const opt = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'scout' }, body: JSON.stringify(body) };
+    if (body === undefined) opt.headers = { 'x-requested-with': 'scout' };
+    let r;
+    try { r = await fetch(path, opt); } catch (e) { return { ok: false, error: 'No connection to the server – check your internet and try again.' }; }
+    const j = await r.json().catch(() => ({ ok: false, error: 'Unexpected server response.' }));
+    if (r.status === 401 && me && path !== '/api/login') { me = null; S = null; render(); }
+    return j;
+  }
+  // Run an inventory change on the server (same logic.js as here) and adopt the resulting shared state.
+  async function call(op, ...args) {
+    const r = await api('/api/op', { op, args, today: todayStr() });
+    if (r.state) { S = r.state; version = r.version; render(); }
+    return r;
+  }
+  async function refresh() {
+    if (!me || busy) return;
+    const r = await api('/api/state?since=' + version);
+    if (r.ok && r.state) { S = r.state; version = r.version; render(); }
+  }
+  async function boot() {
+    const r = await api('/api/me');
+    if (r.ok) { needsSetup = r.needsSetup; groupName = r.group; me = r.user; }
+    if (me) { const st = await api('/api/state'); if (st.ok) { S = st.state; version = st.version; } }
+    if (!me && /^#join=/.test(location.hash)) authMode = 'join';
+    render(); notifyUrgent();
+  }
   const now = new Date();
   let view = 'dashboard', cal = { y: now.getFullYear(), m: now.getMonth(), item: '' }, bkTab = 'active', q = '';
 
-  function load() {
-    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.items) { s.settings = Object.assign({ soonDays: 7 }, s.settings); return s; } } catch (e) {}
-    return L.newState();
-  }
-  function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
   function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2500); }
   const item = id => S.items.find(i => i.id === id);
   const borrowers = () => [...new Set(S.bookings.map(b => b.borrower))].sort();
@@ -26,20 +52,38 @@
     d.innerHTML = html;
     d.querySelectorAll('[data-close]').forEach(b => b.onclick = e => { e.preventDefault(); d.close(); });
     const f = d.querySelector('form');
-    if (f && onSubmit) f.onsubmit = e => {
+    if (f && onSubmit) f.onsubmit = async e => {
       e.preventDefault();
-      const r = onSubmit(Object.fromEntries(new FormData(f)), f);
-      if (r && r.error) { d.querySelector('.err').textContent = r.error; return; }
-      d.close(); save(); render();
+      const btn = f.querySelector('button.pri'); if (btn) btn.disabled = true;
+      const r = await onSubmit(Object.fromEntries(new FormData(f)), f);
+      if (r && r.error) { d.querySelector('.err').textContent = r.error; if (btn) btn.disabled = false; return; }
+      d.close(); render();
     };
     if (!d.open) d.showModal();
   }
   const closeDlg = () => { const d = $('#dlg'); if (d.open) d.close(); };
 
   /* ---------- views ---------- */
-  function alertsNow() { return L.alerts(S, todayStr(), S.settings.soonDays); }
+  function alertsNow() { return S ? L.alerts(S, todayStr(), prefs.soonDays) : []; }
 
+  function authView() {
+    const join = authMode === 'join', code = join ? decodeURIComponent(location.hash.slice(6)) : '';
+    if (needsSetup) return `<div class="card auth"><h2>Set up your group</h2><p class="muted">You're the first person here, so you'll be the admin. You can invite the other leaders afterwards.</p>
+      <form data-form="setup"><label>Group name</label><input name="group" placeholder="e.g. 1st Anytown Scouts" required>
+      <label>Your name</label><input name="name" autocomplete="username" required><label>Password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
+      <div class="err"></div><button class="pri">Create group</button></form></div>`;
+    if (join) return `<div class="card auth"><h2>Join ${esc(groupName)}</h2><form data-form="join"><input type="hidden" name="code" value="${esc(code)}">
+      <label>Your name</label><input name="name" autocomplete="username" required><label>Choose a password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
+      <div class="err"></div><button class="pri">Join</button> <a href="#" data-act="authmode" data-v="">I already have an account</a></form></div>`;
+    return `<div class="card auth"><h2>${esc(groupName || 'Scout Inventory')}</h2><form data-form="login"><label>Name</label><input name="name" autocomplete="username" required>
+      <label>Password</label><input type="password" name="password" autocomplete="current-password" required><div class="err"></div><button class="pri">Sign in</button></form>
+      <p class="small muted">New leader? Ask an admin for an invite link.</p></div>`;
+  }
   function render() {
+    document.body.classList.toggle('viewer', !!me && me.role === 'viewer');
+    $('#who').innerHTML = me ? `<span class="small">${esc(groupName)} · ${esc(me.name)} <span class="tag">${me.role}</span></span>` : '';
+    if (!me) { $('#nav').innerHTML = ''; $('#view').innerHTML = authView(); return; }
+    if (!S) { $('#nav').innerHTML = ''; $('#view').innerHTML = '<p class="muted">Loading…</p>'; return; }
     const al = alertsNow();
     const urgent = al.filter(a => a.level !== 'info').length;
     const tabs = [['dashboard', 'Dashboard'], ['calendar', 'Calendar'], ['bookings', 'Bookings'], ['items', 'Items'], ['maint', 'Maintenance'], ['settings', 'Settings']];
@@ -70,8 +114,8 @@
     <div class="stat"><b>${out}</b><span>out right now</span></div><div class="stat"><b>${maintN}</b><span>need maintenance</span></div></div>
     ${S.items.length ? '' : `<div class="card">Welcome! Add your first item on the <a href="#" data-act="nav" data-v="items">Items</a> tab, or load example data in <a href="#" data-act="nav" data-v="settings">Settings</a>.</div>`}
     ${groups.map(([lv, name]) => { const xs = al.filter(a => a.level === lv); return xs.length ? `<h3>${name}</h3>${xs.map(alertHtml).join('')}` : ''; }).join('')}
-    ${S.items.length && !al.length ? '<div class="card">✅ All clear – nothing overdue, nothing needing repair, nothing booked in the next ' + S.settings.soonDays + ' days.</div>' : ''}
-    <h3>Recent activity</h3><div class="card small">${S.log.slice(0, 8).map(l => `<div><span class="muted">${fd(l.t)}</span> ${esc(l.msg)}</div>`).join('') || '<span class="muted">Nothing yet.</span>'}</div>`;
+    ${S.items.length && !al.length ? '<div class="card">✅ All clear – nothing overdue, nothing needing repair, nothing booked in the next ' + prefs.soonDays + ' days.</div>' : ''}
+    <h3>Recent activity</h3><div class="card small">${S.log.slice(0, 8).map(l => `<div><span class="muted">${fd(l.t)}</span> ${esc(l.msg)}${l.who ? ` <span class="muted">– ${esc(l.who)}</span>` : ''}</div>`).join('') || '<span class="muted">Nothing yet.</span>'}</div>`;
   }
 
   /* calendar */
@@ -146,7 +190,7 @@
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
       <div id="bk-av" class="small" style="margin-top:.5rem"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book it</button></div></form>`,
-      d => { const r = L.createBooking(S, d, todayStr()); if (r.ok) toast('Booked'); return r; });
+      async d => { const r = await call('createBooking', d); if (r.ok) toast('Booked'); return r; });
     const upd = () => {
       const it = item($('#bk-item').value), s = $('#bk-start').value, e = $('#bk-end').value;
       if (!it || !s || !e || e < s) { $('#bk-av').textContent = ''; return; }
@@ -168,7 +212,7 @@
       <div><label>What's wrong?</label><input name="dn" placeholder="e.g. torn flysheet, broken pole"></div></div>
       <div class="small muted">Damaged units are taken out of service and added to the maintenance list.</div>
       <div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Confirm return</button></div></form>`,
-      d => { const r = L.returnBooking(S, id, { qty: d.qty, damaged: [{ qty: d.dq, note: d.dn }] }, todayStr());
+      async d => { const r = await call('returnBooking', id, { qty: d.qty, damaged: [{ qty: d.dq, note: d.dn }] });
         if (r.ok) toast(r.flagged ? `Returned – ${r.flagged} added to maintenance list` : 'Returned'); return r; });
   }
 
@@ -196,9 +240,9 @@
       <label>Return checklist (one check per line, shown when returned)</label><textarea name="checklist" rows="3" placeholder="All pegs present&#10;No tears or holes&#10;Clean and dry">${esc(i.checklist)}</textarea>
       <label>Notes</label><textarea name="notes" rows="2">${esc(i.notes)}</textarea>
       <div class="err"></div><div class="row">${id ? '<button type="button" class="dng" id="delitem">Delete</button>' : ''}<span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`,
-      d => { d.id = id; const r = L.saveItem(S, d, todayStr()); if (r.ok) toast('Saved'); return r; });
+      async d => { d.id = id; const r = await call('saveItem', d); if (r.ok) toast('Saved'); return r; });
     const del = $('#delitem');
-    if (del) del.onclick = () => { if (!confirm('Delete this item and its booking history?')) return; const r = L.deleteItem(S, id, todayStr()); if (r.ok) { closeDlg(); save(); render(); } else $('#dlg .err').textContent = r.error; };
+    if (del) del.onclick = async () => { if (!confirm('Delete this item and its booking history?')) return; const r = await call('deleteItem', id); if (r.ok) closeDlg(); else $('#dlg .err').textContent = r.error; };
   }
   function itemDetail(id) {
     const i = item(id), t = todayStr(), s = L.stock(i, S.bookings, t);
@@ -236,7 +280,7 @@
       <label>Repeat every (days)</label><input type="number" name="every" min="1" value="90">
       <div class="small muted">Common: 7 weekly · 30 monthly · 90 quarterly · 365 yearly</div>
       <div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Add</button></div></form>`,
-      d => L.addTask(S, d.itemId, d.name, d.every, todayStr()));
+      d => call('addTask', d.itemId, d.name, d.every));
   }
   function textPrompt(title, label, cb) {
     dialog(`<h2>${title}</h2><form><label>${label}</label><input name="n"><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">OK</button></div></form>`, d => cb(d.n));
@@ -244,21 +288,29 @@
   function issueForm(id) {
     dialog(`<h2>Report a problem</h2><form><div class="two"><div><label>How many affected</label><input type="number" name="qty" min="1" value="1"></div><div><label>What's wrong?</label><input name="note" required></div></div>
       <div class="small muted">Affected units are taken out of service until marked fixed.</div><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Report</button></div></form>`,
-      d => L.reportIssue(S, id, d.qty, d.note, todayStr()));
+      d => call('reportIssue', id, d.qty, d.note));
   }
 
   /* settings */
   function settings() {
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    if (isAdmin() && !admData) loadAdmin();
+    const roles = r => ['admin', 'leader', 'viewer'].map(x => `<option ${x === r ? 'selected' : ''}>${x}</option>`).join('');
     return `<h2>Settings</h2>
-    <div class="card"><label style="margin-top:0">"Coming up" window – warn about bookings and returns within (days)</label><input type="number" id="soon" min="1" max="60" value="${S.settings.soonDays}" style="max-width:120px">
-      <label>Browser notifications</label><div class="row"><span>${S.settings.notify && perm === 'granted' ? '<span class="tag grn">on</span>' : '<span class="tag">off</span>'}</span>
-      <button data-act="notify">${S.settings.notify ? 'Turn off' : 'Turn on'}</button><span class="small muted">Pops up urgent alerts when you open this page. (Browser only – it can't email or text you.)</span></div></div>
-    <h3>Data</h3><div class="card"><p class="small muted" style="margin-top:0">Data is saved in <b>this browser on this device</b>. To share between leaders or devices, export a backup and import it on the other one – or keep one shared tablet/laptop as the "store" device.</p>
-      <div class="row"><button data-act="export">⬇ Export backup (JSON)</button><button data-act="import">⬆ Import backup</button><button data-act="csv">⬇ Items list (CSV)</button><button data-act="print">🖨 Print</button></div><input type="file" id="file" accept=".json" hidden></div>
-    <div class="card"><div class="row"><button data-act="demo">Load example data</button><span class="sp"></span><button class="dng" data-act="reset">Erase everything</button></div></div>
-    <h3>Activity log</h3><div class="card small">${S.log.slice(0, 60).map(l => `<div><span class="muted">${l.t}</span> ${esc(l.msg)}</div>`).join('') || '<span class="muted">Empty.</span>'}</div>`;
+    <div class="card"><div class="row"><b class="sp">${esc(me.name)}</b><span class="tag">${me.role}</span><button data-act="chpw">Change password</button><button data-act="logout">Sign out</button></div>
+      <div class="small muted" style="margin-top:.4rem">Admin: everything, plus team and data. Leader: bookings, items, maintenance. Viewer: look only.</div></div>
+    <div class="card"><label style="margin-top:0">"Coming up" window – warn about bookings and returns within (days) <span class="muted">(this device)</span></label><input type="number" id="soon" min="1" max="60" value="${prefs.soonDays}" style="max-width:120px">
+      <label>Browser notifications <span class="muted">(this device)</span></label><div class="row"><span>${prefs.notify && perm === 'granted' ? '<span class="tag grn">on</span>' : '<span class="tag">off</span>'}</span>
+      <button data-act="notify">${prefs.notify ? 'Turn off' : 'Turn on'}</button><span class="small muted">Pops up urgent alerts while the page is open.</span></div></div>
+    ${isAdmin() ? `<h3>Team</h3><div class="card">${admData ? `<table>${admData.users.map(u => `<tr><td>${esc(u.name)}</td><td><select data-role="${u.id}" style="width:auto">${roles(u.role)}</select></td><td style="text-align:right"><button class="sm" data-act="resetpw" data-id="${u.id}">Reset password</button> <button class="sm dng" data-act="rmuser" data-id="${u.id}">Remove</button></td></tr>`).join('')}</table>
+      ${admData.invites.length ? `<h3>Pending invites</h3>${admData.invites.map(i => `<div class="row small"><span class="sp">${i.role} · expires ${fd(L.toISO(new Date(i.expires * 1000)))} · by ${esc(i.created_by)}</span><button class="sm" data-act="revoke" data-id="${i.id}">Revoke</button></div>`).join('')}` : ''}
+      <div class="row" style="margin-top:.6rem"><select id="invrole" style="width:auto"><option>leader</option><option>viewer</option><option>admin</option></select><button class="pri" data-act="invite">+ Create invite link</button></div>` : '<span class="muted">Loading…</span>'}</div>` : ''}
+    <h3>Data</h3><div class="card"><p class="small muted" style="margin-top:0">Shared by everyone in the group and saved on the server. Backups are a good habit.</p>
+      <div class="row"><button data-act="export">⬇ Export backup (JSON)</button>${isAdmin() ? '<button data-act="import">⬆ Import backup</button>' : ''}<button data-act="csv">⬇ Items list (CSV)</button><button data-act="print">🖨 Print</button></div><input type="file" id="file" accept=".json" hidden></div>
+    ${isAdmin() ? '<div class="card"><div class="row"><button data-act="demo">Load example data</button><span class="sp"></span><button class="dng" data-act="reset">Erase everything</button></div></div>' : ''}
+    <h3>Activity log</h3><div class="card small">${S.log.slice(0, 60).map(l => `<div><span class="muted">${l.t}</span> ${esc(l.msg)}${l.who ? ` <span class="muted">– ${esc(l.who)}</span>` : ''}</div>`).join('') || '<span class="muted">Empty.</span>'}</div>`;
   }
+  async function loadAdmin() { const r = await api('/api/admin', { action: 'list' }); if (r.ok) { admData = r; if (view === 'settings') render(); } }
   function demo() {
     const t = todayStr(), a = n => L.addDays(t, n), s = L.newState();
     const add = (d) => L.saveItem(s, d, t).item;
@@ -281,12 +333,12 @@
     bk(ruck, 8, a(10), a(12), 'Explorers', 'Duke of Edinburgh practice', false);
     bk(fak, 2, a(20), a(24), 'Scouts', 'Summer camp', false);
     L.reportIssue(s, stove.id, 1, 'Burner dented, leaking fuel', a(-3));
-    S = s; save(); render();
+    return call('replaceState', s);
   }
 
   /* ---------- notifications ---------- */
   function notifyUrgent() {
-    if (!S.settings.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
+    if (!prefs.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
     const t = todayStr(), sent = JSON.parse(localStorage.getItem('scoutInv.sent') || '{}');
     for (const a of alertsNow().filter(a => a.level === 'danger' || (a.level === 'warn' && a.type !== 'issue' && a.type !== 'low'))) {
       const k = t + a.type + a.title; if (sent[k]) continue; sent[k] = 1;
@@ -304,26 +356,38 @@
     day: e => dayDialog(e.d),
     bktab: e => { bkTab = e.v; render(); },
     newbooking: e => bookingForm({ start: e.d, itemId: e.item }),
-    checkout: e => { const r = L.checkOut(S, e.id, todayStr()); if (r.ok) { save(); closeDlg(); render(); toast('Checked out'); } else toast(r.error); },
-    cancel: e => { if (!confirm('Cancel this booking?')) return; L.cancelBooking(S, e.id, todayStr()); save(); closeDlg(); render(); },
+    checkout: async e => { const r = await call('checkOut', e.id); if (r.ok) { closeDlg(); toast('Checked out'); } else toast(r.error); },
+    cancel: async e => { if (!confirm('Cancel this booking?')) return; const r = await call('cancelBooking', e.id); if (r.ok) closeDlg(); else toast(r.error); },
     return: e => returnForm(e.id),
     additem: () => itemForm(), edititem: e => itemForm(e.id), item: e => itemDetail(e.id),
     addtask: e => taskForm(e.id), issue: e => issueForm(e.id),
-    taskdone: e => textPrompt('Mark task done', 'Notes (optional)', n => { const r = L.completeTask(S, e.item, e.id, n, todayStr()); if (r.ok) toast('Logged – next due date reset'); return r; }),
-    taskdel: e => { if (!confirm('Remove this regular task?')) return; const i = item(e.item); i.tasks = i.tasks.filter(t => t.id !== e.id); save(); itemDetail(e.item); render(); },
-    resolve: e => textPrompt('Mark as fixed', 'What was done? (optional)', n => { const r = L.resolveIssue(S, e.item, e.id, n, todayStr()); if (r.ok) toast('Back in service'); return r; }),
+    taskdone: e => textPrompt('Mark task done', 'Notes (optional)', async n => { const r = await call('completeTask', e.item, e.id, n); if (r.ok) toast('Logged – next due date reset'); return r; }),
+    taskdel: async e => { if (!confirm('Remove this regular task?')) return; const r = await call('deleteTask', e.item, e.id); if (r.ok) itemDetail(e.item); else toast(r.error); },
+    resolve: e => textPrompt('Mark as fixed', 'What was done? (optional)', async n => { const r = await call('resolveIssue', e.item, e.id, n); if (r.ok) toast('Back in service'); return r; }),
     notify: async () => {
-      if (S.settings.notify) S.settings.notify = false;
+      if (prefs.notify) prefs.notify = false;
       else if (!('Notification' in window)) return toast('This browser does not support notifications');
-      else { const p = await Notification.requestPermission(); S.settings.notify = p === 'granted'; if (p !== 'granted') toast('Permission was not granted'); else notifyUrgent(); }
-      save(); render();
+      else { const p = await Notification.requestPermission(); prefs.notify = p === 'granted'; if (p !== 'granted') toast('Permission was not granted'); else notifyUrgent(); }
+      savePrefs(); render();
     },
+    authmode: e => { authMode = e.v; history.replaceState(null, '', location.pathname); render(); },
+    logout: async () => { await api('/api/logout', {}); me = null; S = null; admData = null; render(); },
+    chpw: () => dialog('<h2>Change password</h2><form><label>Current password</label><input type="password" name="old" required><label>New password (8+ characters)</label><input type="password" name="new" minlength="8" required><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Change</button></div></form>', async d => { const r = await api('/api/password', d); if (r.ok) toast('Password changed'); return r; }),
+    invite: async () => {
+      const r = await api('/api/admin', { action: 'invite', role: $('#invrole').value }); if (!r.ok) return toast(r.error);
+      const link = location.origin + '/#join=' + r.code; await loadAdmin();
+      dialog(`<h2>Invite link</h2><p>Send this to the new ${esc($('#invrole') ? $('#invrole').value : '')} – it works once and expires in 7 days:</p><input id="lnk" readonly value="${esc(link)}"><div class="row" style="margin-top:.6rem"><span class="sp"></span><button data-act="copylink" class="pri">Copy</button><button data-close>Close</button></div>`);
+    },
+    copylink: () => { const i = $('#lnk'); i.select(); try { navigator.clipboard.writeText(i.value); toast('Copied'); } catch (e) { document.execCommand('copy'); } },
+    revoke: async e => { await api('/api/admin', { action: 'revokeInvite', id: e.id }); loadAdmin(); },
+    rmuser: async e => { if (!confirm('Remove this user? They will be signed out.')) return; const r = await api('/api/admin', { action: 'remove', id: e.id }); if (!r.ok) toast(r.error); loadAdmin(); },
+    resetpw: e => dialog('<h2>Reset password</h2><form><label>New temporary password (8+ characters)</label><input name="password" minlength="8" required><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Reset</button></div></form>', async d => { const r = await api('/api/admin', { action: 'resetPassword', id: e.id, password: d.password }); if (r.ok) toast('Password reset – tell them the new one'); return r; }),
     export: () => dl('scout-inventory-' + todayStr() + '.json', JSON.stringify(S, null, 1), 'application/json'),
     import: () => $('#file').click(),
     csv: () => dl('items-' + todayStr() + '.csv', ['Name,Code,Category,Location,Owned,In store,Out,Needs repair'].concat(S.items.map(i => { const s = L.stock(i, S.bookings, todayStr()); return [i.name, i.code, i.category, i.location, i.total, s.inStore, s.out, s.oos].map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(','); })).join('\n'), 'text/csv'),
     print: () => window.print(),
-    demo: () => { if (!S.items.length || confirm('Replace your current data with example data?')) demo(); },
-    reset: () => { if (confirm('Erase ALL items, bookings and history on this device?')) { S = L.newState(); save(); render(); } },
+    demo: async () => { if (!S.items.length || confirm('Replace the group\'s data with example data?')) { const r = await demo(); if (!r.ok) toast(r.error); } },
+    reset: async () => { if (confirm('Erase ALL items, bookings and history for everyone in the group?')) { const r = await call('replaceState', L.newState()); if (!r.ok) toast(r.error); } },
   };
   function dl(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
 
@@ -334,17 +398,29 @@
   });
   document.addEventListener('input', e => {
     if (e.target.id === 'q') { q = e.target.value; const p = e.target.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(p, p); }
-    if (e.target.id === 'soon') { S.settings.soonDays = Math.max(1, parseInt(e.target.value, 10) || 7); save(); }
+    if (e.target.id === 'soon') { prefs.soonDays = Math.max(1, parseInt(e.target.value, 10) || 7); savePrefs(); }
   });
-  document.addEventListener('change', e => {
+  document.addEventListener('submit', async e => {
+    const f = e.target.closest('form[data-form]'); if (!f) return;
+    e.preventDefault();
+    const btn = f.querySelector('button.pri'); btn.disabled = true;
+    const r = await api('/api/' + f.dataset.form, Object.fromEntries(new FormData(f)));
+    if (!r.ok) { f.querySelector('.err').textContent = r.error; btn.disabled = false; return; }
+    history.replaceState(null, '', location.pathname); authMode = '';
+    await boot();
+  });
+  document.addEventListener('change', async e => {
+    if (e.target.dataset.role) { const r = await api('/api/admin', { action: 'setRole', id: e.target.dataset.role, role: e.target.value }); if (!r.ok) toast(r.error); loadAdmin(); }
     if (e.target.id === 'calitem') { cal.item = e.target.value; render(); }
     if (e.target.id === 'file' && e.target.files[0]) {
       const r = new FileReader();
-      r.onload = () => { try { const j = JSON.parse(r.result); if (!j.items || !j.bookings) throw 0; if (!confirm('Replace current data with this backup?')) return; S = j; S.settings = Object.assign({ soonDays: 7 }, S.settings); save(); render(); toast('Imported'); } catch (x) { toast('Not a valid backup file'); } };
+      r.onload = async () => { let j; try { j = JSON.parse(r.result); if (!j.items || !j.bookings) throw 0; } catch (x) { return toast('Not a valid backup file'); } if (!confirm('Replace the group\'s data with this backup?')) return; const res = await call('replaceState', j); toast(res.ok ? 'Imported' : res.error); };
       r.readAsText(e.target.files[0]); e.target.value = '';
     }
   });
 
-  render(); notifyUrgent(); setInterval(() => { render(); notifyUrgent(); }, 3600000);
-  window.__scout = { get state() { return S; }, demo };
+  boot();
+  setInterval(refresh, 20000); setInterval(() => { render(); notifyUrgent(); }, 3600000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
 })();

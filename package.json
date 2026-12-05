@@ -1,0 +1,10 @@
+{
+  "name": "scout-inventory",
+  "private": true,
+  "scripts": {
+    "test": "node test/logic.test.js",
+    "dev": "wrangler d1 migrations apply scout-inventory --local && wrangler dev",
+    "deploy": "wrangler d1 migrations apply scout-inventory --remote && wrangler deploy"
+  },
+  "devDependencies": { "wrangler": "^4" }
+}

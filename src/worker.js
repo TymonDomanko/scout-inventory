@@ -1,0 +1,222 @@
+// Scout Group Inventory – API. Static files are served by the Workers assets binding.
+// All inventory changes go through the same logic.js the browser uses, run here under a lock-free
+// version check, so two leaders can't double-book or overwrite each other.
+import L from '../public/logic.js';
+
+const enc = new TextEncoder();
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const unhex = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
+const rand = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+async function hashPw(pw, salt) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unhex(salt), iterations: 100000 }, k, 256));
+}
+function same(a, b) { if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
+
+const RANK = { viewer: 0, leader: 1, admin: 2 };
+// operation -> minimum role
+const OPS = {
+  saveItem: 'leader', createBooking: 'leader', cancelBooking: 'leader', checkOut: 'leader', returnBooking: 'leader',
+  reportIssue: 'leader', resolveIssue: 'leader', addTask: 'leader', deleteTask: 'leader', completeTask: 'leader',
+  deleteItem: 'admin', replaceState: 'admin',
+};
+const MAX_JSON = 1800000; // D1 rows are limited to 2 MB
+
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
+const fail = (error, status = 400) => json({ ok: false, error }, status);
+
+function cookieHeader(token, url, maxAge) {
+  return `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}` + (url.protocol === 'https:' ? '; Secure' : '');
+}
+async function newSession(env, userId, url) {
+  const token = rand(32), exp = Math.floor(Date.now() / 1000) + 30 * 86400;
+  await env.DB.prepare('INSERT INTO sessions (token_hash,user_id,expires) VALUES (?,?,?)').bind(await sha(token), userId, exp).run();
+  await env.DB.prepare('DELETE FROM sessions WHERE expires < ?').bind(Math.floor(Date.now() / 1000)).run();
+  return cookieHeader(token, url, 30 * 86400);
+}
+async function currentUser(env, req) {
+  const m = /(?:^|;\s*)sid=([0-9a-f]{64})/.exec(req.headers.get('cookie') || '');
+  if (!m) return null;
+  return await env.DB.prepare('SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?')
+    .bind(await sha(m[1]), Math.floor(Date.now() / 1000)).first();
+}
+const group = async env => ((await env.DB.prepare("SELECT value FROM meta WHERE key='group'").first()) || {}).value || '';
+const userCount = async env => (await env.DB.prepare('SELECT COUNT(*) c FROM users').first()).c;
+
+const cleanName = n => String(n || '').trim().replace(/\s+/g, ' ');
+function checkCreds(name, pw) {
+  if (!/^[\p{L}\p{N} ._'-]{2,40}$/u.test(name)) return 'Name must be 2–40 letters, numbers or spaces.';
+  if (typeof pw !== 'string' || pw.length < 8) return 'Password must be at least 8 characters.';
+  if (pw.length > 200) return 'Password is too long.';
+  return '';
+}
+async function createUser(env, name, pw, role) {
+  const salt = rand(16);
+  try {
+    const r = await env.DB.prepare('INSERT INTO users (name,salt,pw_hash,role,created) VALUES (?,?,?,?,?)')
+      .bind(name, salt, await hashPw(pw, salt), role, Math.floor(Date.now() / 1000)).run();
+    return r.meta.last_row_id;
+  } catch (e) { return null; }
+}
+
+async function login(env, req, url, body) {
+  const name = cleanName(body.name).toLowerCase(), now = Math.floor(Date.now() / 1000);
+  const att = await env.DB.prepare('SELECT fails,locked_until FROM attempts WHERE name=?').bind(name).first();
+  if (att && att.locked_until > now) return fail('Too many attempts. Try again in a few minutes.', 429);
+  const u = await env.DB.prepare('SELECT * FROM users WHERE name=?').bind(name).first();
+  const dummy = '00'.repeat(16);
+  const h = await hashPw(String(body.password || ''), u ? u.salt : dummy);
+  if (!u || !same(h, u.pw_hash)) {
+    const fails = (att ? att.fails : 0) + 1;
+    await env.DB.prepare('INSERT INTO attempts (name,fails,locked_until) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET fails=?, locked_until=?')
+      .bind(name, fails, fails >= 8 ? now + 900 : 0, fails >= 8 ? 0 : fails, fails >= 8 ? now + 900 : 0).run();
+    return fail('Wrong name or password.', 401);
+  }
+  await env.DB.prepare('DELETE FROM attempts WHERE name=?').bind(name).run();
+  return json({ ok: true }, 200, { 'set-cookie': await newSession(env, u.id, url) });
+}
+
+async function applyOp(env, user, op, args, today) {
+  if (!(op in OPS)) return fail('Unknown action.');
+  if (RANK[user.role] < RANK[OPS[op]]) return fail('Your role does not allow that.', 403);
+  if (!Array.isArray(args) || args.length > 6) return fail('Bad request.');
+  if (!/^\d{4}-\d\d-\d\d$/.test(today) || Math.abs(L.diffDays(L.toISO(new Date()), today)) > 2) return fail('Your device clock looks wrong.');
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await env.DB.prepare('SELECT json,version FROM state WHERE id=1').first();
+    const state = JSON.parse(row.json);
+    let res;
+    if (op === 'replaceState') {
+      const n = args[0];
+      if (!n || !Array.isArray(n.items) || !Array.isArray(n.bookings)) return fail('That is not a valid backup.');
+      state.items = n.items; state.bookings = n.bookings; state.log = Array.isArray(n.log) ? n.log.slice(0, 500) : [];
+      state.actor = user.name; res = { ok: true };
+      state.log.unshift({ t: today, msg: 'Data replaced (import/reset)', who: user.name });
+    } else {
+      state.actor = user.name;
+      res = L[op](state, ...args, today);
+    }
+    if (!res || !res.ok) return json(Object.assign({ ok: false }, res || {}), 200);
+    delete state.actor;
+    // keep the document small: forget returned/cancelled bookings older than two years
+    const cutoff = L.addDays(today, -730);
+    state.bookings = state.bookings.filter(b => !((b.status === 'returned' || b.status === 'cancelled') && b.end < cutoff));
+    const out = JSON.stringify(state);
+    if (out.length > MAX_JSON) return fail('The inventory data is too large. Remove old items or history.');
+    const r = await env.DB.prepare('UPDATE state SET json=?, version=version+1 WHERE id=1 AND version=?').bind(out, row.version).run();
+    if (r.meta.changes === 1) return json(Object.assign({}, res, { ok: true, version: row.version + 1, state }));
+  }
+  return fail('Busy – please try again.', 409);
+}
+
+async function admin(env, user, body, url) {
+  if (user.role !== 'admin') return fail('Admins only.', 403);
+  const id = parseInt(body.id, 10);
+  switch (body.action) {
+    case 'list': {
+      const users = (await env.DB.prepare('SELECT id,name,role FROM users ORDER BY name').all()).results;
+      const invites = (await env.DB.prepare('SELECT id,role,expires,created_by FROM invites WHERE expires>? ORDER BY id').bind(Math.floor(Date.now() / 1000)).all()).results;
+      return json({ ok: true, users, invites });
+    }
+    case 'invite': {
+      if (!(body.role in RANK)) return fail('Bad role.');
+      const code = rand(10);
+      await env.DB.prepare('INSERT INTO invites (code_hash,role,expires,created_by) VALUES (?,?,?,?)')
+        .bind(await sha(code), body.role, Math.floor(Date.now() / 1000) + 7 * 86400, user.name).run();
+      return json({ ok: true, code });
+    }
+    case 'revokeInvite': await env.DB.prepare('DELETE FROM invites WHERE id=?').bind(id).run(); return json({ ok: true });
+    case 'setRole': case 'remove': {
+      const t = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(id).first();
+      if (!t) return fail('No such user.');
+      const admins = (await env.DB.prepare("SELECT COUNT(*) c FROM users WHERE role='admin'").first()).c;
+      if (t.role === 'admin' && admins <= 1 && (body.action === 'remove' || body.role !== 'admin')) return fail('There must be at least one admin.');
+      if (body.action === 'remove') {
+        await env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
+        await env.DB.prepare('DELETE FROM users WHERE id=?').bind(id).run();
+      } else {
+        if (!(body.role in RANK)) return fail('Bad role.');
+        await env.DB.prepare('UPDATE users SET role=? WHERE id=?').bind(body.role, id).run();
+      }
+      return json({ ok: true });
+    }
+    case 'resetPassword': {
+      const pw = String(body.password || '');
+      if (pw.length < 8 || pw.length > 200) return fail('Password must be at least 8 characters.');
+      const salt = rand(16);
+      const r = await env.DB.prepare('UPDATE users SET salt=?, pw_hash=? WHERE id=?').bind(salt, await hashPw(pw, salt), id).run();
+      if (!r.meta.changes) return fail('No such user.');
+      await env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(id).run();
+      return json({ ok: true });
+    }
+  }
+  return fail('Unknown action.');
+}
+
+async function handle(req, env) {
+  const url = new URL(req.url), path = url.pathname;
+  if (req.method !== 'GET' && req.headers.get('x-requested-with') !== 'scout') return fail('Bad request.', 403); // CSRF guard
+  const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+
+  if (path === '/api/me' && req.method === 'GET') {
+    const user = await currentUser(env, req);
+    return json({ ok: true, needsSetup: (await userCount(env)) === 0, group: await group(env), user: user && { name: user.name, role: user.role } });
+  }
+  if (path === '/api/setup' && req.method === 'POST') {
+    if ((await userCount(env)) > 0) return fail('Already set up.', 403);
+    const name = cleanName(body.name), err = checkCreds(name, body.password);
+    if (err) return fail(err);
+    const gname = cleanName(body.group).slice(0, 60) || 'Scout Group';
+    const uid = await createUser(env, name, body.password, 'admin');
+    if (!uid) return fail('Could not create the account.');
+    await env.DB.prepare("INSERT OR REPLACE INTO meta (key,value) VALUES ('group',?)").bind(gname).run();
+    return json({ ok: true }, 200, { 'set-cookie': await newSession(env, uid, url) });
+  }
+  if (path === '/api/login' && req.method === 'POST') return login(env, req, url, body);
+  if (path === '/api/join' && req.method === 'POST') {
+    const name = cleanName(body.name), err = checkCreds(name, body.password);
+    if (err) return fail(err);
+    const h = await sha(String(body.code || '').trim().toLowerCase());
+    const inv = await env.DB.prepare('SELECT * FROM invites WHERE code_hash=? AND expires>?').bind(h, Math.floor(Date.now() / 1000)).first();
+    if (!inv) return fail('This invite link is invalid or has expired. Ask an admin for a new one.');
+    const uid = await createUser(env, name, body.password, inv.role);
+    if (!uid) return fail('That name is already taken.');
+    await env.DB.prepare('DELETE FROM invites WHERE id=?').bind(inv.id).run();
+    return json({ ok: true }, 200, { 'set-cookie': await newSession(env, uid, url) });
+  }
+
+  const user = await currentUser(env, req);
+  if (!user) return fail('Please sign in.', 401);
+
+  if (path === '/api/logout' && req.method === 'POST') {
+    const m = /sid=([0-9a-f]{64})/.exec(req.headers.get('cookie') || '');
+    if (m) await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(m[1])).run();
+    return json({ ok: true }, 200, { 'set-cookie': cookieHeader('', url, 0) });
+  }
+  if (path === '/api/state' && req.method === 'GET') {
+    const since = parseInt(url.searchParams.get('since'), 10);
+    const row = await env.DB.prepare('SELECT json,version FROM state WHERE id=1').first();
+    if (since === row.version) return json({ ok: true, unchanged: true, version: row.version });
+    return json({ ok: true, version: row.version, state: JSON.parse(row.json) });
+  }
+  if (path === '/api/op' && req.method === 'POST') return applyOp(env, user, body.op, body.args, body.today);
+  if (path === '/api/password' && req.method === 'POST') {
+    const u = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(user.id).first();
+    if (!same(await hashPw(String(body.old || ''), u.salt), u.pw_hash)) return fail('Current password is wrong.', 403);
+    if (typeof body.new !== 'string' || body.new.length < 8 || body.new.length > 200) return fail('New password must be at least 8 characters.');
+    const salt = rand(16);
+    await env.DB.prepare('UPDATE users SET salt=?, pw_hash=? WHERE id=?').bind(salt, await hashPw(body.new, salt), user.id).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/admin' && req.method === 'POST') return admin(env, user, body, url);
+  return fail('Not found.', 404);
+}
+
+export default {
+  async fetch(req, env) {
+    const path = new URL(req.url).pathname;
+    if (!path.startsWith('/api/')) return env.ASSETS.fetch(req);
+    try { return await handle(req, env); } catch (e) { console.error(e); return fail('Server error.', 500); }
+  },
+};

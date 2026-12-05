@@ -1,0 +1,67 @@
+// End-to-end API test against a running `wrangler dev` (default http://localhost:8787, fresh local DB).
+const assert = require('assert');
+const BASE = process.env.BASE || 'http://localhost:8787';
+const today = new Date().toISOString().slice(0, 10);
+const client = () => {
+  let cookie = '';
+  return async (path, body) => {
+    const r = await fetch(BASE + path, { method: body === undefined ? 'GET' : 'POST', redirect: 'manual',
+      headers: { 'content-type': 'application/json', 'x-requested-with': 'scout', cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+    return Object.assign(await r.json(), { status: r.status });
+  };
+};
+let n = 0; const ok = m => console.log('ok -', m, ++n);
+(async () => {
+  const admin = client(), leader = client(), viewer = client(), anon = client();
+  let r = await anon('/api/me'); assert(r.needsSetup && !r.user); ok('fresh server needs setup');
+  assert.strictEqual((await anon('/api/state')).status, 401); ok('state needs sign-in');
+  assert((await anon('/api/setup', { group: 'Test Group', name: 'a', password: 'longenough' })).ok === false); ok('short name rejected');
+  assert((await admin('/api/setup', { group: '1st Test', name: 'Alice', password: 'correct horse' })).ok); ok('setup creates admin');
+  assert.strictEqual((await anon('/api/setup', { group: 'x', name: 'Mallory', password: 'password123' })).status, 403); ok('setup cannot be repeated');
+  // CSRF guard
+  const bad = await fetch(BASE + '/api/op', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'x' }, body: '{}' });
+  assert.strictEqual(bad.status, 403); ok('requests without header refused');
+  // invites
+  r = await admin('/api/admin', { action: 'invite', role: 'leader' }); assert(r.code);
+  assert((await leader('/api/join', { code: r.code, name: 'Bob', password: 'bobs password' })).ok); ok('join with invite');
+  assert(!(await anon('/api/join', { code: r.code, name: 'Eve', password: 'evil password' })).ok); ok('invite is single use');
+  r = await admin('/api/admin', { action: 'invite', role: 'viewer' });
+  assert((await viewer('/api/join', { code: r.code, name: 'Vic', password: 'vics password' })).ok);
+  assert((await leader('/api/admin', { action: 'list' })).status === 403); ok('leader cannot use admin API');
+  // inventory ops
+  r = await leader('/api/op', { op: 'saveItem', args: [{ name: 'Patrol tent', code: 'PT', total: 5 }], today }); assert(r.ok && r.state.items.length === 1);
+  const id = r.state.items[0].id; ok('leader adds item');
+  assert((await viewer('/api/op', { op: 'saveItem', args: [{ name: 'X', total: 1 }], today })).status === 403); ok('viewer is read-only');
+  assert((await viewer('/api/state')).state.items.length === 1); ok('viewer can read');
+  assert((await leader('/api/op', { op: 'deleteItem', args: [id], today })).status === 403); ok('leader cannot delete items');
+  assert((await leader('/api/op', { op: 'nope', args: [], today })).ok === false); ok('unknown op refused');
+  // shared state + no double booking between users
+  const bk = { itemId: id, qty: 4, start: today, end: today, borrower: 'Cubs' };
+  const [a, b] = await Promise.all([admin('/api/op', { op: 'createBooking', args: [bk], today }), leader('/api/op', { op: 'createBooking', args: [Object.assign({}, bk, { borrower: 'Scouts' })], today })]);
+  assert.strictEqual([a, b].filter(x => x.ok).length, 1); ok('simultaneous double-booking: exactly one wins');
+  r = await viewer('/api/state'); assert.strictEqual(r.state.bookings.length, 1);
+  assert(r.state.log[0].who); ok('actions record who did them');
+  const v = r.version; assert((await viewer('/api/state?since=' + v)).unchanged); ok('polling reports unchanged');
+  // return flow with damage
+  const bid = r.state.bookings[0].id;
+  assert((await leader('/api/op', { op: 'checkOut', args: [bid], today })).ok);
+  r = await leader('/api/op', { op: 'returnBooking', args: [bid, { qty: 4, damaged: [{ qty: 1, note: 'torn' }] }], today });
+  assert(r.ok && r.state.items[0].issues.length === 1); ok('return with damage flags maintenance');
+  // admin: roles, password
+  const users = (await admin('/api/admin', { action: 'list' })).users;
+  const alice = users.find(u => u.name === 'Alice');
+  assert(!(await admin('/api/admin', { action: 'setRole', id: alice.id, role: 'leader' })).ok); ok('cannot demote the last admin');
+  const bob = users.find(u => u.name === 'Bob');
+  assert((await admin('/api/admin', { action: 'resetPassword', id: bob.id, password: 'new password 1' })).ok);
+  assert.strictEqual((await leader('/api/state')).status, 401); ok('password reset signs user out');
+  assert((await leader('/api/login', { name: 'bob', password: 'new password 1' })).ok); ok('login (case-insensitive name)');
+  assert((await admin('/api/admin', { action: 'remove', id: bob.id })).ok);
+  assert.strictEqual((await leader('/api/state')).status, 401); ok('removed user loses access');
+  // lockout
+  for (let i = 0; i < 8; i++) await anon('/api/login', { name: 'Vic', password: 'wrong' + i });
+  assert.strictEqual((await anon('/api/login', { name: 'Vic', password: 'vics password' })).status, 429); ok('lockout after repeated failures');
+  // backup replace
+  r = await admin('/api/op', { op: 'replaceState', args: [{ items: [], bookings: [] }], today }); assert(r.ok && r.state.items.length === 0); ok('admin import/reset');
+  console.log(n + ' checks passed');
+})().catch(e => { console.error('FAIL', e); process.exit(1); });
