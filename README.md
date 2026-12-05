@@ -66,3 +66,5 @@ Bookings can be assigned to **a patrol**, **an event**, **a patrol at an event**
 
 ## Moving an event's return date
 **Patrols & Events → event → 📅 Move return date** changes the return date of everything still booked or out for that event (the event itself and all its patrols) and the event's own end date. Extending is checked against other bookings' stock; if any item can't be held that long, nothing changes and the message names it. Items that were overdue stop being overdue once the new date is in the future.
+
+**Booking for an event:** the dates are filled in from the event, but the return date is yours to change (earlier or later than the event ends) – it only affects that booking. **Use event dates** resets them.
