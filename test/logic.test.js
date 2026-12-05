@@ -1,0 +1,105 @@
+const assert = require('assert');
+const L = require('../logic.js');
+const T = '2026-12-05';
+let n = 0;
+const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
+const mk = () => {
+  const s = L.newState();
+  const tents = L.saveItem(s, { name: 'Patrol tent', code: 'PT', total: 5 }, T).item;
+  return { s, tents };
+};
+
+t('item names are unique, codes optional', () => {
+  const { s } = mk();
+  assert(!L.saveItem(s, { name: 'patrol TENT', total: 1 }, T).ok);
+  assert(L.saveItem(s, { name: 'Gazebo', total: 1 }, T).ok);
+});
+t('booking respects quantity and overlap', () => {
+  const { s, tents } = mk();
+  assert(L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-10', end: '2026-12-12', borrower: 'Beavers' }, T).ok);
+  assert(!L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-12', end: '2026-12-14', borrower: 'Cubs' }, T).ok);
+  assert(L.createBooking(s, { itemId: tents.id, qty: 2, start: '2026-12-12', end: '2026-12-14', borrower: 'Cubs' }, T).ok);
+  assert(L.createBooking(s, { itemId: tents.id, qty: 5, start: '2026-12-13', end: '2026-12-14', borrower: 'x' }, T).ok === false);
+  assert(L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-15', end: '2026-12-16', borrower: 'Scouts' }, T).ok);
+});
+t('peak handles a booking that starts mid-range', () => {
+  const { s, tents } = mk();
+  L.createBooking(s, { itemId: tents.id, qty: 2, start: '2026-12-10', end: '2026-12-11', borrower: 'A' }, T);
+  L.createBooking(s, { itemId: tents.id, qty: 2, start: '2026-12-11', end: '2026-12-12', borrower: 'B' }, T);
+  assert.strictEqual(L.available(tents, s.bookings, '2026-12-09', '2026-12-13', T), 1);
+  assert.strictEqual(L.available(tents, s.bookings, '2026-12-12', '2026-12-13', T), 3);
+});
+t('check out, partial return, full return', () => {
+  const { s, tents } = mk();
+  const b = L.createBooking(s, { itemId: tents.id, qty: 4, start: T, end: '2026-12-07', borrower: 'Cubs' }, T).booking;
+  assert(L.checkOut(s, b.id, T).ok);
+  assert.strictEqual(L.stock(tents, s.bookings, T).inStore, 1);
+  assert(L.returnBooking(s, b.id, { qty: 3 }, '2026-12-07').ok);
+  assert.strictEqual(b.status, 'out');
+  assert.strictEqual(L.stock(tents, s.bookings, T).out, 1);
+  assert(!L.returnBooking(s, b.id, { qty: 2 }, T).ok);
+  assert(L.returnBooking(s, b.id, { qty: 1 }, '2026-12-08').ok);
+  assert.strictEqual(b.status, 'returned');
+});
+t('damaged on return goes to maintenance and out of service', () => {
+  const { s, tents } = mk();
+  const b = L.createBooking(s, { itemId: tents.id, qty: 2, start: T, end: T, borrower: 'Cubs' }, T).booking;
+  L.checkOut(s, b.id, T);
+  const r = L.returnBooking(s, b.id, { qty: 2, damaged: [{ qty: 1, note: 'torn flysheet' }] }, T);
+  assert.strictEqual(r.flagged, 1);
+  assert.strictEqual(L.stock(tents, s.bookings, T).oos, 1);
+  assert.strictEqual(L.stock(tents, s.bookings, T).inStore, 4);
+  assert(L.maintenanceList(s.items, T).some(m => m.kind === 'issue'));
+  assert(!L.returnBooking(s, b.id, { qty: 1 }, T).ok);
+  L.resolveIssue(s, tents.id, tents.issues[0].id, 'patched', T);
+  assert.strictEqual(L.stock(tents, s.bookings, T).oos, 0);
+});
+t('cannot return more damaged than returned', () => {
+  const { s, tents } = mk();
+  const b = L.createBooking(s, { itemId: tents.id, qty: 2, start: T, end: T, borrower: 'C' }, T).booking;
+  L.checkOut(s, b.id, T);
+  assert(!L.returnBooking(s, b.id, { qty: 1, damaged: [{ qty: 2 }] }, T).ok);
+});
+t('overdue not returned + booked soon => shortfall alert', () => {
+  const { s, tents } = mk();
+  const a = L.createBooking(s, { itemId: tents.id, qty: 4, start: '2026-11-28', end: '2026-11-30', borrower: 'Explorers' }, '2026-11-20').booking;
+  L.checkOut(s, a.id, '2026-11-28');
+  const b = L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-08', end: '2026-12-09', borrower: 'Cubs' }, '2026-11-20');
+  assert(b.ok);
+  const al = L.alerts(s, T, 7);
+  assert(al.some(x => x.type === 'overdue'));
+  assert(al.some(x => x.type === 'bookedSoon'));
+  const sf = al.find(x => x.type === 'shortfall');
+  assert(sf && /Explorers/.test(sf.detail) && sf.level === 'danger');
+  L.returnBooking(s, a.id, { qty: 4 }, T);
+  assert(!L.alerts(s, T, 7).some(x => x.type === 'shortfall'));
+});
+t('booked outside the window does not alert', () => {
+  const { s, tents } = mk();
+  L.createBooking(s, { itemId: tents.id, qty: 1, start: '2026-12-30', end: '2026-12-31', borrower: 'X' }, T);
+  assert(!L.alerts(s, T, 7).some(x => x.type === 'bookedSoon'));
+});
+t('recurring maintenance becomes due and resets when done', () => {
+  const { s, tents } = mk();
+  L.addTask(s, tents.id, 'Check pegs & guylines', 30, '2026-10-01');
+  let m = L.maintenanceList(s.items, T).find(x => x.kind === 'task');
+  assert.strictEqual(m.state, 'overdue');
+  assert(L.alerts(s, T).some(x => x.type === 'taskOverdue'));
+  L.completeTask(s, tents.id, tents.tasks[0].id, '', T);
+  m = L.maintenanceList(s.items, T).find(x => x.kind === 'task');
+  assert.strictEqual(m.state, 'ok');
+  assert.strictEqual(m.due, '2027-01-04');
+});
+t('low stock level alert', () => {
+  const { s, tents } = mk();
+  tents.minLevel = 5; L.reportIssue(s, tents.id, 1, 'broken pole', T);
+  assert(L.alerts(s, T).some(x => x.type === 'low'));
+});
+t('cannot delete item with active bookings; cancel works', () => {
+  const { s, tents } = mk();
+  const b = L.createBooking(s, { itemId: tents.id, qty: 1, start: T, end: T, borrower: 'X' }, T).booking;
+  assert(!L.deleteItem(s, tents.id, T).ok);
+  assert(L.cancelBooking(s, b.id, T).ok);
+  assert(L.deleteItem(s, tents.id, T).ok);
+});
+console.log(n + ' tests passed');

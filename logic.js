@@ -1,0 +1,238 @@
+/* Scout Group Inventory – pure logic (no DOM). Dates are 'YYYY-MM-DD' strings. */
+(function (root) {
+  'use strict';
+  const FAR = '9999-12-31';
+  const pad = n => String(n).padStart(2, '0');
+  const toISO = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const parse = s => { const p = s.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2], 12); };
+  const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return toISO(d); };
+  const diffDays = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  const newState = () => ({ items: [], bookings: [], log: [], settings: { soonDays: 7, notify: false } });
+
+  /* ---------- stock levels ---------- */
+  // Units currently out of service because of unresolved issues.
+  function oos(item) {
+    const n = (item.issues || []).filter(i => !i.resolved).reduce((a, i) => a + i.qty, 0);
+    return Math.min(n, item.total);
+  }
+  // What a booking is holding, and over which dates. Overdue items stay held until returned.
+  function holding(b, today) {
+    if (b.status === 'returned' || b.status === 'cancelled') return null;
+    if (b.status === 'out') {
+      const q = b.qty - (b.returned || 0);
+      return q > 0 ? { start: b.start, end: b.end < today ? FAR : b.end, qty: q } : null;
+    }
+    if (b.end < today) return null; // never collected, window has passed
+    return { start: b.start, end: b.end, qty: b.qty };
+  }
+  // Highest number of units held by other bookings at any moment in [start, end].
+  function peak(itemId, bookings, start, end, today, excludeId) {
+    const hs = [];
+    for (const b of bookings) {
+      if (b.itemId !== itemId || b.id === excludeId) continue;
+      const h = holding(b, today);
+      if (h && h.start <= end && h.end >= start) hs.push(h);
+    }
+    const pts = [start].concat(hs.map(h => h.start).filter(s => s > start && s <= end));
+    let max = 0;
+    for (const p of pts) {
+      const sum = hs.filter(h => h.start <= p && h.end >= p).reduce((a, h) => a + h.qty, 0);
+      if (sum > max) max = sum;
+    }
+    return max;
+  }
+  function available(item, bookings, start, end, today, excludeId) {
+    return item.total - oos(item) - peak(item.id, bookings, start, end, today, excludeId);
+  }
+  function stock(item, bookings, today) {
+    const out = bookings.filter(b => b.itemId === item.id && b.status === 'out')
+      .reduce((a, b) => a + (b.qty - (b.returned || 0)), 0);
+    const bad = oos(item);
+    const soon = bookings.filter(b => b.itemId === item.id && b.status === 'booked' && b.end >= today)
+      .reduce((a, b) => a + b.qty, 0);
+    return { total: item.total, out, oos: bad, inStore: Math.max(0, item.total - out - bad), reserved: soon };
+  }
+
+  /* ---------- maintenance ---------- */
+  function taskDue(t) { return addDays(t.lastDone || t.added, t.everyDays); }
+  function maintenanceList(items, today, soon) {
+    soon = soon == null ? 14 : soon;
+    const out = [];
+    for (const item of items) {
+      for (const issue of item.issues || []) if (!issue.resolved) out.push({ kind: 'issue', item, issue, due: issue.date, state: 'issue' });
+      for (const task of item.tasks || []) {
+        const due = taskDue(task);
+        const state = due < today ? 'overdue' : due <= addDays(today, soon) ? 'due' : 'ok';
+        out.push({ kind: 'task', item, task, due, state });
+      }
+    }
+    const rank = { issue: 0, overdue: 1, due: 2, ok: 3 };
+    return out.sort((a, b) => rank[a.state] - rank[b.state] || a.due.localeCompare(b.due));
+  }
+
+  /* ---------- alerts / notifications ---------- */
+  function alerts(state, today, soonDays) {
+    soonDays = soonDays || (state.settings && state.settings.soonDays) || 7;
+    const horizon = addDays(today, soonDays);
+    const res = [];
+    const item = id => state.items.find(i => i.id === id);
+    const bks = state.bookings;
+    for (const b of bks) {
+      const it = item(b.itemId); if (!it) continue;
+      const left = b.qty - (b.returned || 0);
+      if (b.status === 'out' && b.end < today) {
+        res.push({ level: 'danger', type: 'overdue', bookingId: b.id, itemId: it.id,
+          title: `${left}× ${it.name} not returned`,
+          detail: `${b.borrower} – was due back ${diffDays(b.end, today)} day(s) ago (${b.end})` });
+      } else if (b.status === 'out' && b.end <= horizon) {
+        const d = diffDays(today, b.end);
+        res.push({ level: 'info', type: 'returnSoon', bookingId: b.id, itemId: it.id,
+          title: `${left}× ${it.name} due back ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : 'in ' + d + ' days'}`,
+          detail: `${b.borrower} (${b.end})` });
+      } else if (b.status === 'booked' && b.end < today) {
+        res.push({ level: 'warn', type: 'missed', bookingId: b.id, itemId: it.id,
+          title: `${b.qty}× ${it.name} booking was never checked out`,
+          detail: `${b.borrower} – ${b.start} to ${b.end}. Cancel it or check it out.` });
+      } else if (b.status === 'booked' && b.start <= horizon) {
+        const d = diffDays(today, b.start);
+        res.push({ level: d <= 1 ? 'warn' : 'info', type: 'bookedSoon', bookingId: b.id, itemId: it.id,
+          title: `${b.qty}× ${it.name} booked ${d <= 0 ? 'from today' : d === 1 ? 'for tomorrow' : 'in ' + d + ' days'}`,
+          detail: `${b.borrower}${b.purpose ? ' – ' + b.purpose : ''} (${b.start} to ${b.end})` });
+        // Will there actually be enough? Overdue items count as still out.
+        const short = b.qty - available(it, bks, b.start, b.end, today, b.id);
+        if (short > 0) {
+          const late = bks.filter(o => o.itemId === it.id && o.status === 'out' && o.end < today && o.id !== b.id);
+          const lateTxt = late.map(o => `${o.qty - (o.returned || 0)} with ${o.borrower}`).join(', ');
+          const bad = oos(it);
+          res.push({ level: 'danger', type: 'shortfall', bookingId: b.id, itemId: it.id,
+            title: `${it.name}: short by ${Math.min(short, b.qty)} for ${b.borrower} on ${b.start}`,
+            detail: [lateTxt && `Still out & overdue: ${lateTxt}`, bad && `${bad} out of service`].filter(Boolean).join('. ') || 'Over-booked.' });
+        }
+      }
+    }
+    for (const m of maintenanceList(state.items, today, soonDays)) {
+      if (m.kind === 'issue') res.push({ level: 'warn', type: 'issue', itemId: m.item.id,
+        title: `${m.issue.qty}× ${m.item.name} needs repair`, detail: m.issue.note || 'Reported on return' });
+      else if (m.state === 'overdue') res.push({ level: 'warn', type: 'taskOverdue', itemId: m.item.id,
+        title: `${m.item.name}: ${m.task.name} overdue`, detail: `Was due ${m.due}` });
+      else if (m.state === 'due') res.push({ level: 'info', type: 'taskDue', itemId: m.item.id,
+        title: `${m.item.name}: ${m.task.name} due soon`, detail: `Due ${m.due}` });
+    }
+    for (const it of state.items) {
+      const s = stock(it, bks, today);
+      if (it.minLevel && s.inStore < it.minLevel) res.push({ level: 'warn', type: 'low', itemId: it.id,
+        title: `Low stock: ${it.name}`, detail: `${s.inStore} in store, minimum is ${it.minLevel}` });
+    }
+    const rank = { danger: 0, warn: 1, info: 2 };
+    return res.sort((a, b) => rank[a.level] - rank[b.level]);
+  }
+
+  /* ---------- operations (mutate state, return {ok, error}) ---------- */
+  const log = (s, msg, today) => { s.log.unshift({ t: today, msg }); if (s.log.length > 500) s.log.length = 500; };
+  const nameTaken = (s, name, exceptId) =>
+    s.items.some(i => i.id !== exceptId && i.name.trim().toLowerCase() === name.trim().toLowerCase());
+
+  function saveItem(s, data, today) {
+    const name = (data.name || '').trim();
+    if (!name) return { ok: false, error: 'Give the item a name.' };
+    if (nameTaken(s, name, data.id)) return { ok: false, error: 'An item with that name already exists.' };
+    const total = parseInt(data.total, 10);
+    if (!(total >= 1)) return { ok: false, error: 'Quantity must be at least 1.' };
+    let it = data.id && s.items.find(i => i.id === data.id);
+    if (!it) { it = { id: uid(), issues: [], tasks: [], history: [] }; s.items.push(it); log(s, `Added ${name} (×${total})`, today); }
+    Object.assign(it, { name, code: (data.code || '').trim(), category: (data.category || '').trim(),
+      location: (data.location || '').trim(), total, minLevel: parseInt(data.minLevel, 10) || 0,
+      checklist: (data.checklist || '').trim(), notes: (data.notes || '').trim() });
+    return { ok: true, item: it };
+  }
+  function deleteItem(s, id, today) {
+    const it = s.items.find(i => i.id === id); if (!it) return { ok: false, error: 'Not found' };
+    if (s.bookings.some(b => b.itemId === id && (b.status === 'booked' || b.status === 'out')))
+      return { ok: false, error: 'This item has active bookings. Return or cancel them first.' };
+    s.items = s.items.filter(i => i.id !== id);
+    s.bookings = s.bookings.filter(b => b.itemId !== id);
+    log(s, `Deleted ${it.name}`, today); return { ok: true };
+  }
+  function createBooking(s, d, today) {
+    const it = s.items.find(i => i.id === d.itemId);
+    if (!it) return { ok: false, error: 'Choose an item.' };
+    const qty = parseInt(d.qty, 10);
+    if (!(qty >= 1)) return { ok: false, error: 'Quantity must be at least 1.' };
+    if (!d.start || !d.end) return { ok: false, error: 'Choose start and end dates.' };
+    if (d.end < d.start) return { ok: false, error: 'End date is before the start date.' };
+    if (!(d.borrower || '').trim()) return { ok: false, error: 'Who is borrowing it?' };
+    const av = available(it, s.bookings, d.start, d.end, today);
+    if (qty > av) return { ok: false, error: `Only ${Math.max(av, 0)} of ${it.name} available for those dates.` };
+    const b = { id: uid(), itemId: it.id, qty, start: d.start, end: d.end, borrower: d.borrower.trim(),
+      purpose: (d.purpose || '').trim(), status: 'booked', returned: 0, created: today };
+    s.bookings.push(b);
+    log(s, `Booked ${qty}× ${it.name} for ${b.borrower} (${b.start} → ${b.end})`, today);
+    return { ok: true, booking: b };
+  }
+  function cancelBooking(s, id, today) {
+    const b = s.bookings.find(x => x.id === id);
+    if (!b || b.status !== 'booked') return { ok: false, error: 'Only bookings not yet collected can be cancelled.' };
+    b.status = 'cancelled'; log(s, `Cancelled booking for ${b.borrower}`, today); return { ok: true };
+  }
+  function checkOut(s, id, today) {
+    const b = s.bookings.find(x => x.id === id);
+    if (!b || b.status !== 'booked') return { ok: false, error: 'Booking is not waiting for collection.' };
+    const it = s.items.find(i => i.id === b.itemId);
+    const st = stock(it, s.bookings, today);
+    if (st.inStore < b.qty) return { ok: false, error: `Only ${st.inStore} ${it.name} in store right now (others are out or need repair).` };
+    b.status = 'out'; b.outAt = today; b.returned = 0;
+    log(s, `${b.borrower} took ${b.qty}× ${it.name}`, today); return { ok: true };
+  }
+  // r = { qty, damaged: [{qty, note}], note }
+  function returnBooking(s, id, r, today) {
+    const b = s.bookings.find(x => x.id === id);
+    if (!b || b.status !== 'out') return { ok: false, error: 'Nothing is out on this booking.' };
+    const it = s.items.find(i => i.id === b.itemId);
+    const left = b.qty - (b.returned || 0);
+    const qty = parseInt(r.qty, 10);
+    if (!(qty >= 1 && qty <= left)) return { ok: false, error: `Return between 1 and ${left}.` };
+    const bad = (r.damaged || []).filter(d => parseInt(d.qty, 10) > 0);
+    const badTotal = bad.reduce((a, d) => a + parseInt(d.qty, 10), 0);
+    if (badTotal > qty) return { ok: false, error: 'More damaged items than items returned.' };
+    b.returned = (b.returned || 0) + qty;
+    if (b.returned >= b.qty) { b.status = 'returned'; b.returnedAt = today; }
+    for (const d of bad) it.issues.push({ id: uid(), qty: parseInt(d.qty, 10), note: (d.note || '').trim(),
+      date: today, bookingId: b.id, by: b.borrower, resolved: false });
+    log(s, `${b.borrower} returned ${qty}× ${it.name}` + (badTotal ? ` (${badTotal} need maintenance)` : '') +
+      (b.status === 'out' ? ` – ${b.qty - b.returned} still out` : ''), today);
+    return { ok: true, flagged: badTotal };
+  }
+  function reportIssue(s, itemId, qty, note, today) {
+    const it = s.items.find(i => i.id === itemId); qty = parseInt(qty, 10);
+    if (!it || !(qty >= 1)) return { ok: false, error: 'Enter how many are affected.' };
+    it.issues.push({ id: uid(), qty, note: (note || '').trim(), date: today, resolved: false });
+    log(s, `Issue reported: ${qty}× ${it.name}${note ? ' – ' + note : ''}`, today); return { ok: true };
+  }
+  function resolveIssue(s, itemId, issueId, note, today) {
+    const it = s.items.find(i => i.id === itemId); const is = it && it.issues.find(i => i.id === issueId);
+    if (!is) return { ok: false, error: 'Not found' };
+    is.resolved = true; is.resolvedOn = today; is.fix = (note || '').trim();
+    it.history.unshift({ date: today, text: `Fixed ${is.qty}×: ${is.note || 'issue'}${is.fix ? ' → ' + is.fix : ''}` });
+    log(s, `Repaired ${is.qty}× ${it.name}`, today); return { ok: true };
+  }
+  function addTask(s, itemId, name, everyDays, today) {
+    const it = s.items.find(i => i.id === itemId); everyDays = parseInt(everyDays, 10);
+    if (!it || !(name || '').trim() || !(everyDays >= 1)) return { ok: false, error: 'Enter a task and how often (days).' };
+    it.tasks.push({ id: uid(), name: name.trim(), everyDays, added: today, lastDone: '' });
+    log(s, `Maintenance task added: ${it.name} – ${name.trim()}`, today); return { ok: true };
+  }
+  function completeTask(s, itemId, taskId, note, today) {
+    const it = s.items.find(i => i.id === itemId); const t = it && it.tasks.find(x => x.id === taskId);
+    if (!t) return { ok: false, error: 'Not found' };
+    t.lastDone = today;
+    it.history.unshift({ date: today, text: `${t.name}${note ? ' – ' + note : ''}` });
+    log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
+  }
+
+  const api = { FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+    taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, cancelBooking, checkOut,
+    returnBooking, reportIssue, resolveIssue, addTask, completeTask };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScoutLogic = api;
+})(typeof window !== 'undefined' ? window : globalThis);
