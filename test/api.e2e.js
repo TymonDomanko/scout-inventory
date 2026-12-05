@@ -59,6 +59,12 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   assert((await viewer('/api/state')).state.bookings.every(b => b.start !== '2027-02-01')); ok('...and nothing was booked');
   lines[1].qty = 2;
   r = await leader('/api/op', { op: 'createBookings', args: [{ borrower: 'Cubs', start: '2027-02-01', end: '2027-02-02', lines }], today }); assert(r.ok && r.count === 2); ok('mass booking succeeds');
+  // move an event's return date
+  r = await leader('/api/op', { op: 'saveEvent', args: [{ name: 'Moveable', start: today, end: today }], today }); const mvId = r.id;
+  r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: id, qty: 1, start: today, end: today, assign: { type: 'event', eventId: mvId } }], today }); assert(r.ok);
+  assert((await viewer('/api/op', { op: 'moveEventReturn', args: [mvId, '2099-01-01'], today })).status === 403);
+  r = await leader('/api/op', { op: 'moveEventReturn', args: [mvId, '2099-01-01'], today }); assert(r.ok && r.count === 1 && r.state.events.find(x => x.id === mvId).end === '2099-01-01'); ok('move event return date');
+  assert((await leader('/api/op', { op: 'cancelBooking', args: [r.state.bookings.find(b => b.borrower === 'Moveable').id], today })).ok);
   // mass check-out / mass return
   r = await leader('/api/op', { op: 'createBookings', args: [{ borrower: 'Mass', start: today, end: today, lines: [{ itemId: id, qty: 1 }, { itemId: stoveId, qty: 2 }] }], today }); assert(r.ok);
   const mids = r.bookings.map(b => b.id);

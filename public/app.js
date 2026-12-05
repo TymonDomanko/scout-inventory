@@ -397,7 +397,7 @@
     ${evs.map(e => `<div class="card"><div class="row"><b class="sp">${esc(e.name)}</b><span class="small muted">${e.start ? fd(e.start) + (e.end && e.end !== e.start ? ' → ' + fd(e.end) : '') : 'no dates'}</span><button class="sm" data-act="editevent" data-id="${e.id}">Edit</button></div>
       ${holdings(a => a.type === 'event' && a.eventId === e.id)}
       ${(e.patrols || []).map(p => `<div class="card" style="margin-left:1rem;background:#fafcfb"><div class="row"><span class="sp">🏕 <b>${esc(p.name)}</b></span><button class="sm" data-act="massbook" data-assign="eventPatrol:${e.id}:${p.id}">+ Book items</button><button class="sm" data-act="editep" data-event="${e.id}" data-id="${p.id}">Edit</button></div>${memberLine(p.members)}${holdings(a => a.epId === p.id)}</div>`).join('')}
-      <div style="margin-top:.4rem"><button class="sm" data-act="addep" data-event="${e.id}">+ Patrol for this event</button> <button class="sm" data-act="massbook" data-assign="event:${e.id}">+ Book items for event</button></div></div>`).join('') || '<p class="muted small">No events yet.</p>'}`;
+      <div style="margin-top:.4rem"><button class="sm" data-act="addep" data-event="${e.id}">+ Patrol for this event</button> <button class="sm" data-act="massbook" data-assign="event:${e.id}">+ Book items for event</button> <button class="sm" data-act="moveret" data-id="${e.id}">📅 Move return date</button></div></div>`).join('') || '<p class="muted small">No events yet.</p>'}`;
   }
   function delBtn(act, data) { return `<button type="button" class="dng" data-del="${act}" ${data}>Delete</button>`; }
   function patrolForm(id) {
@@ -585,6 +585,17 @@
       massBookingForm(pre);
     },
     masscheckout: () => massCheckoutForm(), massreturn: () => massReturnForm(),
+    moveret: e => {
+      const ev = S.events.find(x => x.id === e.id);
+      const bs = S.bookings.filter(b => (b.status === 'booked' || b.status === 'out') && b.assign && b.assign.eventId === e.id);
+      dialog(`<h2>Move return date – ${esc(ev.name)}</h2>
+        <p class="small muted" style="margin-top:0">Changes the return date of everything still booked or out for this event, including its patrols.${ev.end ? ` It's currently <b>${fd(ev.end)}</b>.` : ''}</p>
+        ${bs.length ? `<div class="card small">${bs.map(b => `<div>${b.qty - (b.returned || 0) || b.qty}× ${esc((item(b.itemId) || {}).name)} – ${esc(b.borrower)} <span class="muted">${fd(b.start)} → ${fd(b.end)}${b.status === 'out' ? ' · out' : ''}</span></div>`).join('')}</div>` : '<p class="muted small">Nothing is booked or out for this event yet – only the event\'s own date will change.</p>'}
+        <form><label>New return date</label><input type="date" name="end" value="${esc(ev.end || '')}" required>
+        <div class="small muted">Making it later is checked against other bookings – if there isn't enough stock for an item, nothing is changed and you're told which one.</div><div class="err"></div>
+        <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Move return date</button></div></form>`,
+        async d => { const r = await call('moveEventReturn', e.id, d.end); if (r.ok) toast(`Return date moved${r.count ? ` for ${r.count} booking${r.count === 1 ? '' : 's'}` : ''}`); return r; });
+    },
     addpatrol: () => patrolForm(), editpatrol: e => patrolForm(e.id),
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
     addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),

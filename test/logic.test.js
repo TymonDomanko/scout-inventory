@@ -181,4 +181,28 @@ t('mass check-out and mass return are all-or-nothing', () => {
   assert.strictEqual(b1.status, 'returned'); assert.strictEqual(b2.status, 'out'); assert.strictEqual(L.oos(tents), 1);
   assert(!L.returnMany(s, [], T).ok);
 });
+t('moving an event return date updates its bookings, checking stock', () => {
+  const { s, tents } = mk();
+  const ev = L.saveEvent(s, { name: 'Camp', start: '2026-12-10', end: '2026-12-12' }, T);
+  const ep = L.saveEventPatrol(s, { eventId: ev.id, name: 'Owls' }, T);
+  const a = L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-10', end: '2026-12-12', assign: { type: 'event', eventId: ev.id } }, T).booking;
+  const b = L.createBooking(s, { itemId: tents.id, qty: 1, start: '2026-12-10', end: '2026-12-12', assign: { type: 'eventPatrol', eventId: ev.id, epId: ep.id } }, T).booking;
+  const other = L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-14', end: '2026-12-15', borrower: 'Cubs' }, T).booking;
+  // extending to the 14th collides with Cubs' 3 tents (4 + 3 > 5): nothing moves
+  let r = L.moveEventReturn(s, ev.id, '2026-12-14', T);
+  assert(!r.ok && /Patrol tent/.test(r.error)); assert.strictEqual(a.end, '2026-12-12'); assert.strictEqual(s.events[0].end, '2026-12-12');
+  // extending to the 13th is fine
+  r = L.moveEventReturn(s, ev.id, '2026-12-13', T);
+  assert(r.ok && r.count === 2 && a.end === '2026-12-13' && b.end === '2026-12-13' && s.events[0].end === '2026-12-13');
+  assert.strictEqual(other.end, '2026-12-15');
+  // shortening is allowed, but not before the start
+  assert(L.moveEventReturn(s, ev.id, '2026-12-11', T).ok && a.end === '2026-12-11');
+  assert(!L.moveEventReturn(s, ev.id, '2026-12-09', T).ok);
+  assert(!L.moveEventReturn(s, ev.id, 'nope', T).ok);
+  // an overdue item out for the event is no longer overdue once the date is moved forward
+  L.checkOut(s, a.id, '2026-12-10');
+  assert(L.alerts(s, '2026-12-12', 7).some(x => x.type === 'overdue'));
+  assert(L.moveEventReturn(s, ev.id, '2026-12-13', '2026-12-12').ok);
+  assert(!L.alerts(s, '2026-12-12', 7).some(x => x.type === 'overdue'));
+});
 console.log(n + ' tests passed');
