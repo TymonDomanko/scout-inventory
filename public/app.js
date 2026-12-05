@@ -234,8 +234,23 @@
     if (e.target.name === 'eventId') as.epId = '';
     $('#as-box').innerHTML = assignHtml();
     const ev = (S.events || []).find(x => x.id === as.eventId);
-    if (e.target.name === 'eventId' && ev && ev.start) { $('#bk-start').value = ev.start; $('#bk-end').value = ev.end || ev.start; $('#bk-start').dispatchEvent(new Event('change')); }
+    const co = $('#dlg [name=co]');
+      if (e.target.name === 'eventId' && ev && ev.start) {
+        if (co && co.checked) { const t = todayStr(), en = ev.end || ev.start; $('#bk-end').value = en < t ? t : en; }
+        else { $('#bk-start').value = ev.start; $('#bk-end').value = ev.end || ev.start; }
+        $('#bk-start').dispatchEvent(new Event('change'));
+      }
   };
+  }
+  // "Check out now" means they're taking it today: lock the start date to today.
+  function bindCheckoutNow() {
+    const co = $('#dlg [name=co]'), st = $('#bk-start'), en = $('#bk-end'); if (!co) return;
+    co.addEventListener('change', () => {
+      const t = todayStr();
+      if (co.checked) { st.value = t; st.readOnly = true; st.tabIndex = -1; st.style.pointerEvents = 'none'; st.style.background = '#eef1ef'; st.title = 'Locked to today because it is being checked out now'; en.min = t; if (en.value < t) en.value = t; }
+      else { st.readOnly = false; st.tabIndex = 0; st.style.pointerEvents = ''; st.style.background = ''; st.title = ''; en.min = ''; }
+      st.dispatchEvent(new Event('input', { bubbles: true })); st.dispatchEvent(new Event('change', { bubbles: true }));
+    });
   }
   function bookingForm(pre) {
     pre = pre || {};
@@ -256,7 +271,7 @@
         const a = await resolveAssign(d); if (!a.ok) return a;
         const r = await call('createBooking', Object.assign({}, d, { assign: a.assign, checkOut: d.co === 'on' })); if (r.ok) toast(d.co === 'on' ? 'Booked and checked out' : 'Booked'); return r;
       });
-    bindAssign();
+    bindAssign(); bindCheckoutNow();
     const upd = () => {
       const it = item($('#bk-item').value), s = $('#bk-start').value, e = $('#bk-end').value;
       if (!it || !s || !e || e < s) { $('#bk-av').textContent = ''; return; }
@@ -290,7 +305,7 @@
         const r = await call('createBookings', { assign: a.assign, borrower: d.borrower, start: d.start, end: d.end, purpose: d.purpose, lines, checkOut: d.co === 'on' });
         if (r.ok) toast(`${d.co === 'on' ? 'Booked and checked out' : 'Booked'} ${r.count} item${r.count === 1 ? '' : 's'}`); return r;
       });
-    bindAssign();
+    bindAssign(); bindCheckoutNow();
     const upd = () => {
       const s0 = $('#bk-start').value, e0 = $('#bk-end').value, ok = s0 && e0 && e0 >= s0;
       let n = 0, u = 0;
