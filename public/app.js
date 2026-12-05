@@ -176,7 +176,8 @@
       overdue: b => (b.status === 'out' && b.end < t) || (b.status === 'booked' && b.end < t),
       past: b => b.status === 'returned' || b.status === 'cancelled' }[bkTab];
     const xs = S.bookings.filter(f).sort((a, b) => bkTab === 'past' ? b.end.localeCompare(a.end) : a.start.localeCompare(b.start));
-    return `<div class="row"><h2 class="sp">Bookings</h2><button data-act="massbook">+ Mass booking</button><button class="pri" data-act="newbooking">+ New booking</button></div>
+    return `<div class="row"><h2 class="sp">Bookings</h2><button data-act="massbook">+ Mass booking</button><button data-act="newbooking" class="pri">+ New booking</button></div>
+    <div class="row" style="margin:-.3rem 0 .6rem"><button class="sm" data-act="masscheckout">✔ Mass check-out</button><button class="sm" data-act="massreturn">↩ Mass return</button></div>
     <div class="tabs">${[['active', 'Out & upcoming'], ['overdue', 'Overdue'], ['past', 'History']].map(([k, n]) => `<button data-act="bktab" data-v="${k}" class="${bkTab === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${xs.map(bookingCard).join('') || '<p class="muted">Nothing here.</p>'}`;
   }
@@ -248,11 +249,12 @@
       <label>Quantity</label><input type="number" name="qty" id="bk-qty" min="1" value="1" style="max-width:140px">
       <div id="as-box">${assignHtml()}</div>
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
+      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> Check out now <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
       <div id="bk-av" class="small" style="margin-top:.5rem"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book it</button></div></form>`,
       async d => {
         const a = await resolveAssign(d); if (!a.ok) return a;
-        const r = await call('createBooking', Object.assign({}, d, { assign: a.assign })); if (r.ok) toast('Booked'); return r;
+        const r = await call('createBooking', Object.assign({}, d, { assign: a.assign, checkOut: d.co === 'on' })); if (r.ok) toast(d.co === 'on' ? 'Booked and checked out' : 'Booked'); return r;
       });
     bindAssign();
     const upd = () => {
@@ -276,6 +278,7 @@
       <div><label>Until (returned by)</label><input type="date" name="end" id="bk-end" value="${pre.end || pre.start || t}" required></div></div>
       <div id="as-box">${assignHtml()}</div>
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
+      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> Check out now <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
       <h3>Items</h3><input id="mb-q" type="search" placeholder="Filter items…" style="margin-bottom:.4rem">
       <div id="mb-items" style="max-height:38vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row mbrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code + ' ' + i.category).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''} <span class="small" data-av="${i.id}"></span></div><input type="number" name="q_${i.id}" min="0" value="0" style="width:80px"></div>`).join('')}</div>
       <div id="mb-sum" class="small muted" style="margin-top:.4rem"></div><div class="err"></div>
@@ -284,8 +287,8 @@
         const lines = Object.keys(d).filter(k => k.startsWith('q_') && parseInt(d[k], 10) > 0).map(k => ({ itemId: k.slice(2), qty: parseInt(d[k], 10) }));
         if (!lines.length) return { ok: false, error: 'Enter a quantity for at least one item.' };
         const a = await resolveAssign(d); if (!a.ok) return a;
-        const r = await call('createBookings', { assign: a.assign, borrower: d.borrower, start: d.start, end: d.end, purpose: d.purpose, lines });
-        if (r.ok) toast(`Booked ${r.count} item${r.count === 1 ? '' : 's'}`); return r;
+        const r = await call('createBookings', { assign: a.assign, borrower: d.borrower, start: d.start, end: d.end, purpose: d.purpose, lines, checkOut: d.co === 'on' });
+        if (r.ok) toast(`${d.co === 'on' ? 'Booked and checked out' : 'Booked'} ${r.count} item${r.count === 1 ? '' : 's'}`); return r;
       });
     bindAssign();
     const upd = () => {
@@ -301,6 +304,54 @@
     $('#dlg form').addEventListener('input', e => { if (e.target.id === 'mb-q') { const q = e.target.value.toLowerCase(); document.querySelectorAll('#dlg .mbrow').forEach(r => r.style.display = r.dataset.n.includes(q) ? '' : 'none'); return; } upd(); });
     $('#dlg form').addEventListener('change', () => setTimeout(upd, 0));
     upd();
+  }
+  /* mass check-out and mass return: bookings grouped by who has/wants them */
+  const groupBy = bs => { const g = {}; for (const b of bs) (g[b.borrower] = g[b.borrower] || []).push(b); return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0])); };
+  function groupToggle() {
+    $('#dlg form').addEventListener('change', e => {
+      const t = e.target;
+      if (t.dataset.grp !== undefined) document.querySelectorAll(`#dlg [data-in="${CSS.escape(t.dataset.grp)}"]`).forEach(c => { c.checked = t.checked; });
+      if (t.dataset.all !== undefined) document.querySelectorAll('#dlg [data-in],#dlg [data-grp]').forEach(c => { c.checked = t.checked; });
+      const n = document.querySelectorAll('#dlg [data-in]:checked').length; const sm = $('#mm-sum'); if (sm) sm.textContent = n ? n + ' selected' : 'Nothing selected';
+    });
+    $('#dlg form').addEventListener('input', e => {
+      if (e.target.id !== 'mm-q') return; const q = e.target.value.toLowerCase();
+      document.querySelectorAll('#dlg .mm-grp').forEach(g => { let any = false; g.querySelectorAll('.mm-row').forEach(r => { const hit = r.dataset.n.includes(q) || g.dataset.n.includes(q); r.style.display = hit ? '' : 'none'; any = any || hit; }); g.style.display = any ? '' : 'none'; });
+    });
+  }
+  function massCheckoutForm() {
+    const t = todayStr(), bs = S.bookings.filter(b => b.status === 'booked' && b.end >= t).sort((a, b) => a.start.localeCompare(b.start));
+    if (!bs.length) return toast('Nothing is waiting to be collected.');
+    dialog(`<h2>Mass check-out</h2><p class="small muted" style="margin-top:0">Tick everything being handed over. If any item can't be checked out, none are.</p><form>
+      <div class="row"><input id="mm-q" type="search" placeholder="Filter by person, patrol or item…" class="sp"><label style="margin:0;color:inherit"><input type="checkbox" data-all> All</label></div>
+      <div style="max-height:52vh;overflow:auto;margin-top:.4rem">${groupBy(bs).map(([who, rows]) => `<div class="card mm-grp" data-n="${esc(who.toLowerCase())}"><label style="margin:0;color:inherit"><input type="checkbox" data-grp="${esc(who)}"> <b>${esc(who)}</b></label>
+        ${rows.map(b => { const it = item(b.itemId) || { name: '?' }, later = b.start > t; return `<label class="mm-row" data-n="${esc(it.name.toLowerCase())}" style="display:flex;gap:.5rem;align-items:center;color:inherit;margin:.3rem 0 0 1.4rem"><input type="checkbox" name="c_${b.id}" data-in="${esc(who)}" ${later ? '' : 'checked'}> <span>${b.qty}× ${esc(it.name)} <span class="small muted">${fd(b.start)} → ${fd(b.end)}</span>${later ? ' <span class="tag blu">starts later</span>' : ''}</span></label>`; }).join('')}</div>`).join('')}</div>
+      <div id="mm-sum" class="small muted"></div><div class="err"></div>
+      <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Check out selected</button></div></form>`,
+      async d => {
+        const ids = Object.keys(d).filter(k => k.startsWith('c_')).map(k => k.slice(2));
+        const r = await call('checkOutMany', ids); if (r.ok) toast(`Checked out ${r.count} booking${r.count === 1 ? '' : 's'}`); return r;
+      });
+    groupToggle(); $('#dlg form').dispatchEvent(new Event('change'));
+  }
+  function massReturnForm() {
+    const t = todayStr(), bs = S.bookings.filter(b => b.status === 'out').sort((a, b) => a.end.localeCompare(b.end));
+    if (!bs.length) return toast('Nothing is out at the moment.');
+    dialog(`<h2>Mass return</h2><p class="small muted" style="margin-top:0">Tick what's coming back. Change the number if some are missing (the rest stay out), and note anything damaged – it goes on the maintenance list. If any line is wrong, nothing is returned.</p><form>
+      <div class="row"><input id="mm-q" type="search" placeholder="Filter by person, patrol or item…" class="sp"><label style="margin:0;color:inherit"><input type="checkbox" data-all> All</label></div>
+      <div style="max-height:52vh;overflow:auto;margin-top:.4rem">${groupBy(bs).map(([who, rows]) => `<div class="card mm-grp" data-n="${esc(who.toLowerCase())}"><label style="margin:0;color:inherit"><input type="checkbox" data-grp="${esc(who)}"> <b>${esc(who)}</b></label>
+        ${rows.map(b => { const it = item(b.itemId) || { name: '?', checklist: '' }, left = b.qty - (b.returned || 0);
+          return `<div class="mm-row" data-n="${esc(it.name.toLowerCase())}" style="margin:.4rem 0 0 1.4rem;padding-top:.3rem;border-top:1px solid var(--bd)"><label style="display:flex;gap:.5rem;align-items:center;color:inherit;margin:0"><input type="checkbox" name="r_${b.id}" data-in="${esc(who)}"> <span>${left}× ${esc(it.name)} ${b.end < t ? '<span class="tag red">overdue</span>' : `<span class="small muted">due ${fd(b.end)}</span>`}</span></label>
+          <div class="row small" style="margin-top:.25rem"><span>Returning</span><input type="number" name="q_${b.id}" min="1" max="${left}" value="${left}" style="width:64px"><span>Damaged</span><input type="number" name="d_${b.id}" min="0" max="${left}" value="0" style="width:64px"><input name="n_${b.id}" placeholder="What's wrong? (if damaged)" class="sp" style="min-width:140px"></div>
+          ${it.checklist ? `<details class="small muted"><summary>Return checklist</summary>${it.checklist.split('\n').map(l => `<div>☐ ${esc(l)}</div>`).join('')}</details>` : ''}</div>`; }).join('')}</div>`).join('')}</div>
+      <div id="mm-sum" class="small muted"></div><div class="err"></div>
+      <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Return selected</button></div></form>`,
+      async d => {
+        const entries = Object.keys(d).filter(k => k.startsWith('r_')).map(k => { const id = k.slice(2); return { id, qty: parseInt(d['q_' + id], 10), damaged: [{ qty: d['d_' + id], note: d['n_' + id] }] }; });
+        const r = await call('returnMany', entries);
+        if (r.ok) toast(`Returned ${r.count} booking${r.count === 1 ? '' : 's'}` + (r.flagged ? ` – ${r.flagged} added to maintenance` : '')); return r;
+      });
+    groupToggle(); $('#dlg form').dispatchEvent(new Event('change'));
   }
   function returnForm(id) {
     const b = S.bookings.find(x => x.id === id), it = item(b.itemId), left = b.qty - (b.returned || 0);
@@ -518,6 +569,7 @@
       if (e.assign) { const [t, id, ep] = e.assign.split(':'), ev = S.events.find(x => x.id === id); pre.assign = t === 'patrol' ? { type: t, patrolId: id } : { type: t, eventId: id, epId: ep }; if (ev && ev.start) { pre.start = ev.start; pre.end = ev.end; } }
       massBookingForm(pre);
     },
+    masscheckout: () => massCheckoutForm(), massreturn: () => massReturnForm(),
     addpatrol: () => patrolForm(), editpatrol: e => patrolForm(e.id),
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
     addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),

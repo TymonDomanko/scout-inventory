@@ -17,7 +17,7 @@ function same(a, b) { if (a.length !== b.length) return false; let r = 0; for (l
 const RANK = { viewer: 0, leader: 1, admin: 2 };
 // operation -> minimum role
 const OPS = {
-  saveItem: 'leader', createBooking: 'leader', createBookings: 'leader', cancelBooking: 'leader', checkOut: 'leader', returnBooking: 'leader',
+  saveItem: 'leader', createBooking: 'leader', createBookings: 'leader', checkOutMany: 'leader', returnMany: 'leader', cancelBooking: 'leader', checkOut: 'leader', returnBooking: 'leader',
   reportIssue: 'leader', resolveIssue: 'leader', addTask: 'leader', deleteTask: 'leader', completeTask: 'leader',
   savePatrol: 'leader', deletePatrol: 'leader', saveEvent: 'leader', deleteEvent: 'leader', saveEventPatrol: 'leader', deleteEventPatrol: 'leader',
   deleteItem: 'admin', replaceState: 'admin',

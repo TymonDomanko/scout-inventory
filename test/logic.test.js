@@ -147,4 +147,38 @@ t('mass booking is all-or-nothing and merges duplicate lines', () => {
   assert(!L.createBookings(s, Object.assign({ lines: [] }, base), T).ok);
   assert(!L.createBookings(s, { lines: [{ itemId: tents.id, qty: 1 }], start: T, end: T }, T).ok); // needs a borrower
 });
+t('book + check out in one step', () => {
+  const { s, tents } = mk();
+  let r = L.createBooking(s, { itemId: tents.id, qty: 3, start: T, end: '2026-12-07', borrower: 'Cubs', checkOut: true }, T);
+  assert(r.ok && r.booking.status === 'out'); assert.strictEqual(L.stock(tents, s.bookings, T).inStore, 2);
+  r = L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-09', end: '2026-12-10', borrower: 'X', checkOut: true }, T);
+  assert(!r.ok && /starts today/.test(r.error)); assert.strictEqual(s.bookings.length, 1);
+  L.reportIssue(s, tents.id, 1, 'pole', T); // 1 out of service, 3 out -> 1 in store
+  r = L.createBooking(s, { itemId: tents.id, qty: 2, start: T, end: T, borrower: 'Y', checkOut: true }, T);
+  assert(!r.ok && /Only 1/.test(r.error)); assert.strictEqual(s.bookings.length, 1);
+});
+t('mass booking can check everything out too', () => {
+  const { s, tents } = mk();
+  const st = L.saveItem(s, { name: 'Stove', total: 2 }, T).item;
+  const r = L.createBookings(s, { borrower: 'Scouts', start: T, end: T, checkOut: true, lines: [{ itemId: tents.id, qty: 2 }, { itemId: st.id, qty: 2 }] }, T);
+  assert(r.ok && s.bookings.every(b => b.status === 'out'));
+});
+t('mass check-out and mass return are all-or-nothing', () => {
+  const { s, tents } = mk();
+  const st = L.saveItem(s, { name: 'Stove', total: 2 }, T).item;
+  const mkb = (it, qty) => L.createBooking(s, { itemId: it.id, qty, start: T, end: T, borrower: 'Cubs' }, T).booking;
+  const b1 = mkb(tents, 2), b2 = mkb(st, 2);
+  L.reportIssue(s, st.id, 1, 'leak', T); // only 1 stove usable now
+  let r = L.checkOutMany(s, [b1.id, b2.id], T);
+  assert(!r.ok && /Stove/.test(r.error)); assert(s.bookings.every(b => b.status === 'booked')); // b1 not checked out either
+  L.resolveIssue(s, st.id, st.issues[0].id, '', T);
+  r = L.checkOutMany(s, [b1.id, b2.id, b1.id], T); assert(r.ok && r.count === 2);
+  assert(!L.checkOutMany(s, [b1.id], T).ok);
+  r = L.returnMany(s, [{ id: b1.id, qty: 2, damaged: [{ qty: 1, note: 'torn' }] }, { id: b2.id, qty: 5 }], T);
+  assert(!r.ok && /Stove/.test(r.error)); assert(s.bookings.every(b => b.status === 'out')); assert.strictEqual(tents.issues.length, 0);
+  r = L.returnMany(s, [{ id: b1.id, qty: 2, damaged: [{ qty: 1, note: 'torn' }] }, { id: b2.id, qty: 1 }], T);
+  assert(r.ok && r.count === 2 && r.flagged === 1);
+  assert.strictEqual(b1.status, 'returned'); assert.strictEqual(b2.status, 'out'); assert.strictEqual(L.oos(tents), 1);
+  assert(!L.returnMany(s, [], T).ok);
+});
 console.log(n + ' tests passed');
