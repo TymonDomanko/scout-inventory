@@ -63,3 +63,6 @@ Bookings can be assigned to **a patrol**, **an event**, **a patrol at an event**
 - **Mass check-out** (Bookings tab) – everything waiting to be collected, grouped by patrol/person with a tick-all per group; items starting today are pre-ticked.
 - **Mass return** (Bookings tab) – everything currently out, grouped the same way. Per line: how many are coming back (fewer leaves the rest out) and how many are damaged plus what's wrong, which goes onto the maintenance list. Each item's return checklist is one click away.
 - Both are all-or-nothing: if any line can't be done, nothing changes and the message names the item.
+
+## Moving an event's return date
+**Patrols & Events → event → 📅 Move return date** changes the return date of everything still booked or out for that event (the event itself and all its patrols) and the event's own end date. Extending is checked against other bookings' stock; if any item can't be held that long, nothing changes and the message names it. Items that were overdue stop being overdue once the new date is in the future.

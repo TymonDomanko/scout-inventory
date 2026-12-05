@@ -257,6 +257,28 @@
     if (activeFor(s, a => a.epId === id)) return { ok: false, error: 'This patrol has items booked or out. Return or cancel those first.' };
     e.patrols = e.patrols.filter(x => x.id !== id); log(s, `Removed patrol ${p.name} from ${e.name}`, today); return { ok: true };
   }
+  // Move the return date of everything still booked or out for an event (the event itself and its patrols).
+  // Extending is checked against other bookings' stock; if anything can't move, nothing does.
+  function moveEventReturn(s, eventId, newEnd, today) {
+    ensure(s); const e = s.events.find(x => x.id === eventId);
+    if (!e) return { ok: false, error: 'Event not found.' };
+    if (!/^\d{4}-\d\d-\d\d$/.test(newEnd || '')) return { ok: false, error: 'Choose the new return date.' };
+    const bs = s.bookings.filter(b => (b.status === 'booked' || b.status === 'out') && b.assign && b.assign.eventId === eventId);
+    for (const b of bs) {
+      const it = s.items.find(i => i.id === b.itemId), label = `${it ? it.name : 'Item'} for ${b.borrower}`;
+      if (newEnd < b.start) return { ok: false, error: `${label}: the new return date is before it starts (${b.start}).` };
+      if (newEnd > b.end && it) {
+        const need = b.status === 'out' ? b.qty - (b.returned || 0) : b.qty;
+        const av = available(it, s.bookings, b.start, newEnd, today, b.id);
+        if (av < need) return { ok: false, error: `${label}: not enough ${it.name} free until ${newEnd} (only ${Math.max(av, 0)} left, ${need} needed).` };
+      }
+    }
+    for (const b of bs) b.end = newEnd;
+    e.end = newEnd;
+    if (e.start && e.end < e.start) e.start = e.end;
+    log(s, `Moved return date for ${e.name} to ${newEnd} (${bs.length} booking${bs.length === 1 ? '' : 's'})`, today);
+    return { ok: true, count: bs.length };
+  }
   function membersFor(s, a) {
     ensure(s); if (!a) return [];
     if (a.type === 'patrol') { const p = s.patrols.find(x => x.id === a.patrolId); return p ? p.members || [] : []; }
@@ -373,6 +395,6 @@
   const api = { FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
-    savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, labelFor, membersFor, parseMembers };
+    savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScoutLogic = api;
 })(typeof window !== 'undefined' ? window : globalThis);
