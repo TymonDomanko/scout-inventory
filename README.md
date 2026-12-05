@@ -1,25 +1,53 @@
 # Scout Group Inventory
 
-Inventory, booking and maintenance tracker for a scout group. A plain static site: no server, no database, no build step, no running cost. Installable on phones as an offline app (PWA).
+Inventory, booking and maintenance tracker for a scout group – shared between everyone's browsers, with separate logins.
+
+Runs entirely on Cloudflare's **free tier** (one Worker + one D1 database; no servers to look after). A small group uses a tiny fraction of the free limits, so the running cost is **£0**.
 
 ## Features
-- **Booking calendar** – month view, filter by item; booked / out / overdue / returned colours; maintenance due dates shown.
-- **Multiples of an item** – quantity per item, date-range bookings, over-booking blocked, partial returns (missing units stay "out").
-- **Level awareness** – owned / in store / out / needs repair / reserved, optional low-stock warning.
-- **Alerts** – booked soon, due back soon, overdue, **booked soon but previous borrower hasn't returned it**, never collected, low stock, maintenance due. Optional browser notifications.
-- **Maintenance on return** – per-item return checklist; damaged units go out of service onto the maintenance list until fixed.
+- **Shared & multi-user** – everyone sees the same live data (updates within ~20 s, or instantly on tab focus). Each action is recorded with who did it.
+- **Roles** – *admin* (everything + team + data), *leader* (bookings, items, maintenance), *viewer* (read-only, e.g. parents / young leaders).
+- **Invite links** – admin creates a single-use link (7 days) per person; they choose their own name and password. Admins can change roles, reset passwords and remove people.
+- **Booking calendar** – month view, filter by item; booked / out / overdue / returned; maintenance due dates.
+- **Multiples of an item** – quantities, date-range bookings, over-booking blocked (even when two leaders book at the same moment), partial returns.
+- **Level awareness** – in store / out / needs repair / reserved, optional low-stock warning.
+- **Alerts** – booked soon, due back, overdue, **booked soon but the previous borrower hasn't returned it**, never collected, low stock, maintenance due. Optional browser notifications.
+- **Maintenance on return** – per-item return checklist; damaged units go out of service and onto the maintenance list.
 - **Maintenance list + recurring tasks** (e.g. check pegs every 90 days).
-- Items tracked by unique name with optional code. Activity log, JSON backup/restore, CSV export, print.
+- Items tracked by unique name with optional code. Activity log, JSON backup/restore, CSV export. Installable on phones (PWA).
 
-## Deploy (free)
-**GitHub Pages** (included workflow): repo **Settings → Pages → Source: GitHub Actions**, then push to `main`. Site appears at `https://<user>.github.io/scout-inventory/`. Note: Pages on a *private* repo needs a paid GitHub plan – the repo contains no secrets, so you can make it public.
+## Deploy (about 10 minutes, once)
+You need a free [Cloudflare account](https://dash.cloudflare.com/sign-up) and Node.js 20+.
 
-**Alternatives, also free:** drag the folder onto [Netlify Drop](https://app.netlify.com/drop), or connect the repo to Cloudflare Pages (build command: none, output directory: `/`).
+```bash
+git clone https://github.com/<you>/scout-inventory && cd scout-inventory
+npm install
+npx wrangler login
+npx wrangler d1 create scout-inventory      # prints a database_id
+```
+Paste that `database_id` into `wrangler.toml`, then:
+```bash
+npm run deploy      # applies the database schema, then publishes the site
+```
+Wrangler prints your address, e.g. `https://scout-inventory.<your-subdomain>.workers.dev`. Open it: the **first person to visit creates the group and becomes admin**, then invites the other leaders from **Settings → Team**. (Do this yourself right after deploying so nobody else can claim it.)
 
-**Or no hosting at all:** open `index.html` from a USB stick / shared drive.
+A custom domain can be attached in the Cloudflare dashboard (Workers → scout-inventory → Settings → Domains) if you own one.
 
-## Data & sharing
-Data lives in the browser on each device (localStorage). Use **Settings → Export backup / Import backup** to move it. Easiest setup: one shared tablet or laptop at the store is the master copy. If several leaders need live shared data, the next step is a small backend (e.g. Cloudflare Workers + D1, or Firebase free tier) – not included.
+### Optional: auto-deploy on every push
+In the GitHub repo add secrets `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers", plus **D1: Edit**) and `CLOUDFLARE_ACCOUNT_ID`. The workflow tests every push and deploys `main`.
 
-## Development
-`node test/logic.test.js` runs the logic tests. When you change app files, bump `VERSION` in `sw.js` so installed copies refresh.
+## Run locally
+```bash
+npm install
+npm run dev          # http://localhost:8787 with a local database
+npm test             # logic tests
+node test/api.e2e.js # API tests (against a fresh `npm run dev`)
+```
+
+## How it works / limits
+- `public/` is the site; `src/worker.js` is the API. All inventory changes run through `public/logic.js` **on the server** (the same code the browser uses for alerts), with a version check, so the server is the single source of truth.
+- Passwords are PBKDF2-hashed; sessions are 30-day HttpOnly cookies; repeated wrong passwords lock an account for 15 minutes.
+- The inventory is stored as one JSON document (limit ~1.8 MB – years of use for a typical group; bookings older than 2 years are dropped automatically). Export backups from Settings now and then.
+- Writes need a connection (reading also needs one). Offline mode isn't supported.
+- No email/SMS alerts: notifications appear in the browser while the page is open.
+- Free-tier D1 and Workers have daily request limits (100k requests/day) – far beyond a scout group's use.

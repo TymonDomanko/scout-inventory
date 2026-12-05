@@ -1,5 +1,5 @@
 const assert = require('assert');
-const L = require('../logic.js');
+const L = require('../public/logic.js');
 const T = '2026-12-05';
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
