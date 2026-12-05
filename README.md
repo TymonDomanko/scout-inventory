@@ -54,3 +54,6 @@ node test/api.e2e.js # API tests (against a fresh `npm run dev`)
 
 ## Patrols & events
 Bookings can be assigned to **a patrol**, **an event**, **a patrol at an event** (event patrol) or **someone else**. Pick one in the booking form – or create it right there. A new event patrol (or patrol) asks for its members the first time; after that you just pick it. Manage them under **Patrols & Events**, where each shows its members and what it currently has booked or out. Renaming a patrol/event updates its bookings; one can't be deleted while it has items booked or out.
+
+## Mass booking
+**Bookings → + Mass booking** (also on each patrol/event under Patrols & Events) books many items at once for the same people and dates: pick who it's for, the dates, then enter a quantity next to each item. Free stock for the chosen dates is shown per item. It's all-or-nothing – if any item isn't available, nothing is booked and you're told which one.

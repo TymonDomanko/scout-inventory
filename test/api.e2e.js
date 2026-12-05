@@ -52,6 +52,13 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: id, qty: 1, start: today, end: today, assign: { type: 'eventPatrol', eventId: evId, epId } }], today });
   assert(r.ok && r.booking.borrower === 'Camp – Owls'); ok('book for an event patrol');
   assert((await leader('/api/op', { op: 'cancelBooking', args: [r.booking.id], today })).ok);
+  // mass booking through the API
+  r = await leader('/api/op', { op: 'saveItem', args: [{ name: 'Gas stove', total: 2 }], today }); const stoveId = r.state.items.find(i => i.name === 'Gas stove').id;
+  const lines = [{ itemId: id, qty: 1 }, { itemId: stoveId, qty: 5 }];
+  r = await leader('/api/op', { op: 'createBookings', args: [{ borrower: 'Cubs', start: '2027-02-01', end: '2027-02-02', lines }], today }); assert(!r.ok && /Gas stove/.test(r.error)); ok('mass booking rejected when one line is short');
+  assert((await viewer('/api/state')).state.bookings.every(b => b.start !== '2027-02-01')); ok('...and nothing was booked');
+  lines[1].qty = 2;
+  r = await leader('/api/op', { op: 'createBookings', args: [{ borrower: 'Cubs', start: '2027-02-01', end: '2027-02-02', lines }], today }); assert(r.ok && r.count === 2); ok('mass booking succeeds');
   // return flow with damage
   const bid = r.state.bookings[0].id;
   assert((await leader('/api/op', { op: 'checkOut', args: [bid], today })).ok);

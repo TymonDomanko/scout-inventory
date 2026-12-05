@@ -258,6 +258,25 @@
     return [];
   }
 
+  // Book several items at once for the same who/when. All-or-nothing: if any line can't be
+  // satisfied nothing is booked. d = { assign|borrower, start, end, purpose, lines: [{itemId, qty}] }
+  function createBookings(s, d, today) {
+    const lines = [];
+    for (const l of (d.lines || []).slice(0, 80)) {
+      const q = parseInt(l.qty, 10); if (!(q >= 1)) continue;
+      const ex = lines.find(x => x.itemId === l.itemId);
+      if (ex) ex.qty += q; else lines.push({ itemId: l.itemId, qty: q });
+    }
+    if (!lines.length) return { ok: false, error: 'Choose at least one item.' };
+    const make = (st, l) => createBooking(st, { itemId: l.itemId, qty: l.qty, start: d.start, end: d.end, borrower: d.borrower, assign: d.assign, purpose: d.purpose }, today);
+    const trial = JSON.parse(JSON.stringify(s));
+    for (const l of lines) {
+      const r = make(trial, l);
+      if (!r.ok) { const it = s.items.find(i => i.id === l.itemId); return { ok: false, error: (it ? it.name + ': ' : '') + r.error }; }
+    }
+    const bookings = lines.map(l => make(s, l).booking);
+    return { ok: true, count: bookings.length, bookings };
+  }
   function cancelBooking(s, id, today) {
     const b = s.bookings.find(x => x.id === id);
     if (!b || b.status !== 'booked') return { ok: false, error: 'Only bookings not yet collected can be cancelled.' };
@@ -324,7 +343,7 @@
   }
 
   const api = { FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
-    taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, cancelBooking, checkOut,
+    taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, checkOut,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, labelFor, membersFor, parseMembers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScoutLogic = api;
