@@ -176,10 +176,16 @@
     if (!borrower) return { ok: false, error: 'Who is borrowing it?' };
     const av = available(it, s.bookings, d.start, d.end, today);
     if (qty > av) return { ok: false, error: `Only ${Math.max(av, 0)} of ${it.name} available for those dates.` };
+    if (d.checkOut) { // book and hand over in one go
+      if (d.start > today) return { ok: false, error: "Check out now only works when the booking starts today or earlier. Untick it, or change the start date." };
+      const st = stock(it, s.bookings, today);
+      if (st.inStore < qty) return { ok: false, error: `Only ${st.inStore} ${it.name} in store right now (others are out or need repair), so it can't be checked out.` };
+    }
     const b = { id: uid(), itemId: it.id, qty, start: d.start, end: d.end, borrower, assign,
       purpose: (d.purpose || '').trim(), status: 'booked', returned: 0, created: today, createdBy: s.actor || '' };
     s.bookings.push(b);
     log(s, `Booked ${qty}× ${it.name} for ${b.borrower} (${b.start} → ${b.end})`, today);
+    if (d.checkOut) checkOut(s, b.id, today);
     return { ok: true, booking: b };
   }
   /* ---------- patrols & events ---------- */
@@ -268,7 +274,7 @@
       if (ex) ex.qty += q; else lines.push({ itemId: l.itemId, qty: q });
     }
     if (!lines.length) return { ok: false, error: 'Choose at least one item.' };
-    const make = (st, l) => createBooking(st, { itemId: l.itemId, qty: l.qty, start: d.start, end: d.end, borrower: d.borrower, assign: d.assign, purpose: d.purpose }, today);
+    const make = (st, l) => createBooking(st, { itemId: l.itemId, qty: l.qty, start: d.start, end: d.end, borrower: d.borrower, assign: d.assign, purpose: d.purpose, checkOut: d.checkOut }, today);
     const trial = JSON.parse(JSON.stringify(s));
     for (const l of lines) {
       const r = make(trial, l);
@@ -290,6 +296,28 @@
     if (st.inStore < b.qty) return { ok: false, error: `Only ${st.inStore} ${it.name} in store right now (others are out or need repair).` };
     b.status = 'out'; b.outAt = today; b.returned = 0;
     log(s, `${b.borrower} took ${b.qty}× ${it.name}`, today); return { ok: true };
+  }
+  const clone = s => JSON.parse(JSON.stringify(s));
+  const who = (s, id) => { const b = s.bookings.find(x => x.id === id), it = b && s.items.find(i => i.id === b.itemId); return it ? `${it.name} for ${b.borrower}` : 'Booking'; };
+  // Check out several bookings at once. All-or-nothing.
+  function checkOutMany(s, ids, today) {
+    ids = [...new Set(ids || [])].slice(0, 200);
+    if (!ids.length) return { ok: false, error: 'Choose at least one booking.' };
+    const trial = clone(s);
+    for (const id of ids) { const r = checkOut(trial, id, today); if (!r.ok) return { ok: false, error: `${who(s, id)}: ${r.error}` }; }
+    for (const id of ids) checkOut(s, id, today);
+    return { ok: true, count: ids.length };
+  }
+  // entries = [{ id, qty, damaged: [{qty, note}] }]. All-or-nothing.
+  function returnMany(s, entries, today) {
+    entries = (entries || []).slice(0, 200);
+    if (!entries.length) return { ok: false, error: 'Choose at least one booking to return.' };
+    if (new Set(entries.map(e => e.id)).size !== entries.length) return { ok: false, error: 'A booking appears twice.' };
+    const trial = clone(s);
+    for (const e of entries) { const r = returnBooking(trial, e.id, e, today); if (!r.ok) return { ok: false, error: `${who(s, e.id)}: ${r.error}` }; }
+    let flagged = 0;
+    for (const e of entries) flagged += returnBooking(s, e.id, e, today).flagged || 0;
+    return { ok: true, count: entries.length, flagged };
   }
   // r = { qty, damaged: [{qty, note}], note }
   function returnBooking(s, id, r, today) {
@@ -343,7 +371,7 @@
   }
 
   const api = { FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
-    taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, checkOut,
+    taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, labelFor, membersFor, parseMembers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScoutLogic = api;

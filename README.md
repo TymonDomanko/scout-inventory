@@ -57,3 +57,9 @@ Bookings can be assigned to **a patrol**, **an event**, **a patrol at an event**
 
 ## Mass booking
 **Bookings → + Mass booking** (also on each patrol/event under Patrols & Events) books many items at once for the same people and dates: pick who it's for, the dates, then enter a quantity next to each item. Free stock for the chosen dates is shown per item. It's all-or-nothing – if any item isn't available, nothing is booked and you're told which one.
+
+## Check out now, mass check-out, mass return
+- **Check out now** – tick it on the booking or mass-booking form to book *and* hand over in one step (only for bookings starting today or earlier).
+- **Mass check-out** (Bookings tab) – everything waiting to be collected, grouped by patrol/person with a tick-all per group; items starting today are pre-ticked.
+- **Mass return** (Bookings tab) – everything currently out, grouped the same way. Per line: how many are coming back (fewer leaves the rest out) and how many are damaged plus what's wrong, which goes onto the maintenance list. Each item's return checklist is one click away.
+- Both are all-or-nothing: if any line can't be done, nothing changes and the message names the item.

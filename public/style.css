@@ -52,4 +52,4 @@ dialog::backdrop{background:#0006}
 
 header .sp{flex:1}#who .tag{background:rgba(255,255,255,.25);color:#fff}
 .auth{max-width:420px;margin:2rem auto}
-body.viewer [data-act=newbooking],body.viewer [data-act=massbook],body.viewer [data-act=checkout],body.viewer [data-act=return],body.viewer [data-act=cancel],body.viewer [data-act=additem],body.viewer [data-act=edititem],body.viewer [data-act=addtask],body.viewer [data-act=issue],body.viewer [data-act=taskdone],body.viewer [data-act=taskdel],body.viewer [data-act=resolve]{display:none}
+body.viewer [data-act=newbooking],body.viewer [data-act=massbook],body.viewer [data-act=masscheckout],body.viewer [data-act=massreturn],body.viewer [data-act=checkout],body.viewer [data-act=return],body.viewer [data-act=cancel],body.viewer [data-act=additem],body.viewer [data-act=edititem],body.viewer [data-act=addtask],body.viewer [data-act=issue],body.viewer [data-act=taskdone],body.viewer [data-act=taskdel],body.viewer [data-act=resolve]{display:none}

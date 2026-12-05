@@ -59,11 +59,20 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   assert((await viewer('/api/state')).state.bookings.every(b => b.start !== '2027-02-01')); ok('...and nothing was booked');
   lines[1].qty = 2;
   r = await leader('/api/op', { op: 'createBookings', args: [{ borrower: 'Cubs', start: '2027-02-01', end: '2027-02-02', lines }], today }); assert(r.ok && r.count === 2); ok('mass booking succeeds');
+  // mass check-out / mass return
+  r = await leader('/api/op', { op: 'createBookings', args: [{ borrower: 'Mass', start: today, end: today, lines: [{ itemId: id, qty: 1 }, { itemId: stoveId, qty: 2 }] }], today }); assert(r.ok);
+  const mids = r.bookings.map(b => b.id);
+  assert((await viewer('/api/op', { op: 'checkOutMany', args: [mids], today })).status === 403); ok('viewer cannot mass check out');
+  r = await leader('/api/op', { op: 'checkOutMany', args: [mids], today }); assert(r.ok && r.count === 2); ok('mass check-out');
+  r = await leader('/api/op', { op: 'returnMany', args: [[{ id: mids[0], qty: 5 }, { id: mids[1], qty: 2 }]], today }); assert(!r.ok); ok('mass return rejected if any line is wrong');
+  r = await leader('/api/op', { op: 'returnMany', args: [[{ id: mids[0], qty: 1, damaged: [{ qty: 1, note: 'torn' }] }, { id: mids[1], qty: 2 }]], today }); assert(r.ok && r.flagged === 1); ok('mass return with damage');
+  r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: stoveId, qty: 1, start: today, end: today, borrower: 'Now', checkOut: true }], today }); assert(r.ok && r.booking.status === 'out'); ok('book and check out in one step');
+  assert((await leader('/api/op', { op: 'returnBooking', args: [r.booking.id, { qty: 1 }], today })).ok);
   // return flow with damage
   const bid = r.state.bookings[0].id;
   assert((await leader('/api/op', { op: 'checkOut', args: [bid], today })).ok);
   r = await leader('/api/op', { op: 'returnBooking', args: [bid, { qty: 4, damaged: [{ qty: 1, note: 'torn' }] }], today });
-  assert(r.ok && r.state.items[0].issues.length === 1); ok('return with damage flags maintenance');
+  assert(r.ok && r.state.items[0].issues.length === 2); ok('return with damage flags maintenance');
   // admin: roles, password
   const users = (await admin('/api/admin', { action: 'list' })).users;
   const alice = users.find(u => u.name === 'Alice');
