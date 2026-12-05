@@ -86,9 +86,9 @@
     if (!S) { $('#nav').innerHTML = ''; $('#view').innerHTML = '<p class="muted">Loading…</p>'; return; }
     const al = alertsNow();
     const urgent = al.filter(a => a.level !== 'info').length;
-    const tabs = [['dashboard', 'Dashboard'], ['calendar', 'Calendar'], ['bookings', 'Bookings'], ['items', 'Items'], ['maint', 'Maintenance'], ['settings', 'Settings']];
+    const tabs = [['dashboard', 'Dashboard'], ['calendar', 'Calendar'], ['bookings', 'Bookings'], ['items', 'Items'], ['teams', 'Patrols & Events'], ['maint', 'Maintenance'], ['settings', 'Settings']];
     $('#nav').innerHTML = tabs.map(([k, n]) => `<button data-act="nav" data-v="${k}" class="${view === k ? 'on' : ''}">${n}${k === 'dashboard' && urgent ? `<span class="badge">${urgent}</span>` : ''}</button>`).join('');
-    $('#view').innerHTML = ({ dashboard, calendar, bookings, items, maint, settings }[view])(al);
+    $('#view').innerHTML = ({ dashboard, calendar, bookings, items, teams, maint, settings }[view])(al);
   }
 
   function alertHtml(a) {
@@ -133,7 +133,7 @@
       const ms = maint.filter(m => m.due === ds && (!cal.item || m.item.id === cal.item));
       const chips = bs.map(b => {
         const cls = b.status === 'returned' ? 'returned' : b.status === 'out' ? (b.end < t ? 'overdue' : 'out') : 'booked';
-        return `<span class="chip ${cls}" title="${esc(b.borrower)}">${b.qty}× ${esc((item(b.itemId) || {}).name)}</span>`;
+        return `<span class="chip ${cls}" title="${esc(b.borrower)}">${b.qty}× ${esc((item(b.itemId) || {}).name)} · ${esc(b.borrower)}</span>`;
       }).concat(ms.map(m => `<span class="chip maint">🔧 ${esc(m.item.name)}</span>`));
       cells += `<div class="d ${d.getMonth() !== cal.m ? 'o' : ''} ${ds === t ? 't' : ''}" data-act="day" data-d="${ds}"><div class="n">${d.getDate()}</div>${chips.slice(0, 3).join('')}${chips.length > 3 ? `<span class="chip returned">+${chips.length - 3} more</span>` : ''}</div>`;
     }
@@ -158,13 +158,17 @@
     if (b.status === 'booked') return b.end < t ? '<span class="tag amb">not collected</span>' : '<span class="tag blu">booked</span>';
     return `<span class="tag">${b.status}</span>`;
   }
+  function members(b) {
+    const m = L.membersFor(S, b.assign);
+    return m.length ? `<div class="small muted">👥 ${esc(m.join(', '))}</div>` : '';
+  }
   function bookingCard(b) {
     const it = item(b.itemId) || { name: '(deleted)' };
     const left = b.qty - (b.returned || 0);
     const btns = b.status === 'booked' ? `<button class="sm pri" data-act="checkout" data-id="${b.id}">Check out</button><button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`
       : b.status === 'out' ? `<button class="sm pri" data-act="return" data-id="${b.id}">Return</button>` : '';
     return `<div class="card row"><div class="sp"><b>${b.qty}× ${esc(it.name)}</b> ${bookingStatus(b)}${b.status === 'out' && b.returned ? ` <span class="tag amb">${left} still out</span>` : ''}
-      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div></div>${btns}</div>`;
+      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>${members(b)}</div>${btns}</div>`;
   }
   function bookings() {
     const t = todayStr();
@@ -176,21 +180,78 @@
     <div class="tabs">${[['active', 'Out & upcoming'], ['overdue', 'Overdue'], ['past', 'History']].map(([k, n]) => `<button data-act="bktab" data-v="${k}" class="${bkTab === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${xs.map(bookingCard).join('') || '<p class="muted">Nothing here.</p>'}`;
   }
+  /* who is the booking for: patrol / event / event patrol / someone else */
+  let as = {};
+  const opt = (v, label, sel) => `<option value="${esc(v)}" ${sel ? 'selected' : ''}>${esc(label)}</option>`;
+  function membersField(prefix, label) {
+    return `<label>${label}</label><textarea name="${prefix}_members" rows="3" placeholder="One name per line">${esc(as[prefix + '_members'])}</textarea>
+      <div class="small muted">You're only asked this once – next time just pick the patrol. Edit members any time under Patrols &amp; Events.</div>`;
+  }
+  function assignHtml() {
+    const t = as.type || 'patrol', ps = S.patrols || [], evs = S.events || [];
+    let h = `<label>Who is it for?</label><select name="atype" data-as>${[['patrol', 'A patrol'], ['event', 'An event'], ['eventPatrol', 'A patrol at an event'], ['other', 'Someone else']].map(([v, n]) => opt(v, n, t === v)).join('')}</select>`;
+    const evSel = () => `<label>Event</label><select name="eventId" data-as>${opt('', 'Choose…', !as.eventId)}${evs.map(e => opt(e.id, e.name + (e.start ? ' (' + fd(e.start) + ')' : ''), as.eventId === e.id)).join('')}${opt('__new', '➕ New event…', as.eventId === '__new')}</select>
+      ${as.eventId === '__new' ? `<div class="two"><div><label>Event name</label><input name="ne_name" value="${esc(as.ne_name)}" placeholder="e.g. Summer Camp"></div><div></div></div>
+      <div class="two"><div><label>Starts</label><input type="date" name="ne_start" value="${esc(as.ne_start || (document.querySelector('#bk-start') || {}).value || '')}"></div><div><label>Ends</label><input type="date" name="ne_end" value="${esc(as.ne_end || '')}"></div></div>` : ''}`;
+    if (t === 'patrol') {
+      h += `<label>Patrol</label><select name="patrolId" data-as>${opt('', 'Choose…', !as.patrolId)}${ps.map(p => opt(p.id, p.name, as.patrolId === p.id)).join('')}${opt('__new', '➕ New patrol…', as.patrolId === '__new')}</select>`;
+      if (as.patrolId === '__new') h += `<label>Patrol name</label><input name="np_name" value="${esc(as.np_name)}" placeholder="e.g. Eagles">` + membersField('np', 'Members (optional)');
+    } else if (t === 'event') h += evSel();
+    else if (t === 'eventPatrol') {
+      h += evSel();
+      const ev = evs.find(e => e.id === as.eventId);
+      if (as.eventId === '__new' || ev) {
+        h += `<label>Patrol at this event</label><select name="epId" data-as>${opt('', 'Choose…', !as.epId)}${ev ? (ev.patrols || []).map(p => opt(p.id, p.name, as.epId === p.id)).join('') : ''}${opt('__new', '➕ New patrol for this event…', as.epId === '__new')}</select>`;
+        if (as.epId === '__new') h += `<label>Patrol name</label><input name="nep_name" value="${esc(as.nep_name)}" placeholder="e.g. Owls">` + membersField('nep', 'Who is in this patrol?');
+      }
+    } else h += `<label>Name</label><input name="borrower" value="${esc(as.borrower)}" list="borrowers" placeholder="e.g. a leader or parent"><datalist id="borrowers">${borrowers().map(b => `<option value="${esc(b)}">`).join('')}</datalist>`;
+    return h;
+  }
+  // Create anything new that was typed in (patrol / event / event patrol), then return the assignment.
+  async function resolveAssign(d) {
+    const t = d.atype;
+    if (t === 'other') return { ok: true, assign: null };
+    let eventId = d.eventId, patrolId = d.patrolId, epId = d.epId;
+    if (t === 'patrol') {
+      if (!patrolId) return { ok: false, error: 'Choose a patrol.' };
+      if (patrolId === '__new') { const r = await call('savePatrol', { name: d.np_name, members: d.np_members }); if (!r.ok) return r; patrolId = r.id; }
+      return { ok: true, assign: { type: 'patrol', patrolId } };
+    }
+    if (!eventId) return { ok: false, error: 'Choose an event.' };
+    if (eventId === '__new') { const r = await call('saveEvent', { name: d.ne_name, start: d.ne_start, end: d.ne_end }); if (!r.ok) return r; eventId = r.id; }
+    if (t === 'event') return { ok: true, assign: { type: 'event', eventId } };
+    if (!epId) return { ok: false, error: 'Choose a patrol.' };
+    if (epId === '__new') { const r = await call('saveEventPatrol', { eventId, name: d.nep_name, members: d.nep_members }); if (!r.ok) return r; epId = r.id; }
+    return { ok: true, assign: { type: 'eventPatrol', eventId, epId } };
+  }
   function bookingForm(pre) {
     pre = pre || {};
+    as = { type: pre.assign ? pre.assign.type : 'patrol', patrolId: (pre.assign || {}).patrolId, eventId: (pre.assign || {}).eventId, epId: (pre.assign || {}).epId };
     const t = todayStr();
     if (!S.items.length) return toast('Add an item first.');
     dialog(`<h2>New booking</h2><form>
       <label>Item</label><select name="itemId" id="bk-item">${S.items.map(i => `<option value="${i.id}" ${pre.itemId === i.id ? 'selected' : ''}>${esc(i.name)}${i.code ? ' [' + esc(i.code) + ']' : ''}</option>`).join('')}</select>
       <div class="two"><div><label>From</label><input type="date" name="start" id="bk-start" value="${pre.start || t}" required></div>
       <div><label>Until (returned by)</label><input type="date" name="end" id="bk-end" value="${pre.end || pre.start || t}" required></div></div>
-      <div class="two"><div><label>Quantity</label><input type="number" name="qty" id="bk-qty" min="1" value="1"></div>
-      <div><label>Who / which section</label><input name="borrower" list="borrowers" placeholder="e.g. Beavers" required></div></div>
-      <datalist id="borrowers">${borrowers().map(b => `<option value="${esc(b)}">`).join('')}</datalist>
+      <label>Quantity</label><input type="number" name="qty" id="bk-qty" min="1" value="1" style="max-width:140px">
+      <div id="as-box">${assignHtml()}</div>
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
       <div id="bk-av" class="small" style="margin-top:.5rem"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book it</button></div></form>`,
-      async d => { const r = await call('createBooking', d); if (r.ok) toast('Booked'); return r; });
+      async d => {
+        const a = await resolveAssign(d); if (!a.ok) return a;
+        const r = await call('createBooking', Object.assign({}, d, { assign: a.assign })); if (r.ok) toast('Booked'); return r;
+      });
+    $('#dlg').onchange = e => {
+      if (!e.target.hasAttribute('data-as')) return;
+      as = Object.assign(as, Object.fromEntries(new FormData($('#dlg form'))));
+      as.type = as.atype || as.type;
+      if (e.target.name === 'atype') { as.eventId = as.epId = as.patrolId = ''; }
+      if (e.target.name === 'eventId') as.epId = '';
+      $('#as-box').innerHTML = assignHtml();
+      const ev = (S.events || []).find(x => x.id === as.eventId);
+      if (e.target.name === 'eventId' && ev && ev.start) { $('#bk-start').value = ev.start; $('#bk-end').value = ev.end || ev.start; $('#bk-start').dispatchEvent(new Event('change')); }
+    };
     const upd = () => {
       const it = item($('#bk-item').value), s = $('#bk-start').value, e = $('#bk-end').value;
       if (!it || !s || !e || e < s) { $('#bk-av').textContent = ''; return; }
@@ -214,6 +275,53 @@
       <div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Confirm return</button></div></form>`,
       async d => { const r = await call('returnBooking', id, { qty: d.qty, damaged: [{ qty: d.dq, note: d.dn }] });
         if (r.ok) toast(r.flagged ? `Returned – ${r.flagged} added to maintenance list` : 'Returned'); return r; });
+  }
+
+  /* patrols & events */
+  function holdings(match) {
+    const bs = S.bookings.filter(b => (b.status === 'booked' || b.status === 'out') && b.assign && match(b.assign)).sort((a, b) => a.start.localeCompare(b.start));
+    return bs.length ? `<div class="small" style="margin-top:.3rem">${bs.map(b => `<div>${b.status === 'out' ? '<span class="tag grn">out</span>' : '<span class="tag blu">booked</span>'} ${b.qty - (b.returned || 0) || b.qty}× ${esc((item(b.itemId) || {}).name)} <span class="muted">${fd(b.start)} → ${fd(b.end)}</span></div>`).join('')}</div>` : '';
+  }
+  const memberLine = m => (m || []).length ? `<div class="small muted">👥 ${esc(m.join(', '))}</div>` : '<div class="small muted">No members listed</div>';
+  function teams() {
+    const ps = (S.patrols || []).slice().sort((a, b) => a.name.localeCompare(b.name)), evs = (S.events || []).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+    return `<div class="row"><h2 class="sp">Patrols &amp; Events</h2></div>
+    <div class="row"><h3 class="sp">Patrols</h3><button class="pri" data-act="addpatrol">+ Patrol</button></div>
+    ${ps.map(p => `<div class="card"><div class="row"><b class="sp">${esc(p.name)}</b><button class="sm" data-act="editpatrol" data-id="${p.id}">Edit</button></div>${memberLine(p.members)}${holdings(a => a.patrolId === p.id)}</div>`).join('') || '<p class="muted small">No patrols yet. They are also created when you book something for a new patrol.</p>'}
+    <div class="row"><h3 class="sp">Events</h3><button class="pri" data-act="addevent">+ Event</button></div>
+    ${evs.map(e => `<div class="card"><div class="row"><b class="sp">${esc(e.name)}</b><span class="small muted">${e.start ? fd(e.start) + (e.end && e.end !== e.start ? ' → ' + fd(e.end) : '') : 'no dates'}</span><button class="sm" data-act="editevent" data-id="${e.id}">Edit</button></div>
+      ${holdings(a => a.type === 'event' && a.eventId === e.id)}
+      ${(e.patrols || []).map(p => `<div class="card" style="margin-left:1rem;background:#fafcfb"><div class="row"><span class="sp">🏕 <b>${esc(p.name)}</b></span><button class="sm" data-act="editep" data-event="${e.id}" data-id="${p.id}">Edit</button></div>${memberLine(p.members)}${holdings(a => a.epId === p.id)}</div>`).join('')}
+      <div style="margin-top:.4rem"><button class="sm" data-act="addep" data-event="${e.id}">+ Patrol for this event</button> <button class="sm" data-act="newbooking" data-assign="event:${e.id}">+ Book for event</button></div></div>`).join('') || '<p class="muted small">No events yet.</p>'}`;
+  }
+  function delBtn(act, data) { return `<button type="button" class="dng" data-del="${act}" ${data}>Delete</button>`; }
+  function patrolForm(id) {
+    const p = id ? S.patrols.find(x => x.id === id) : {};
+    dialog(`<h2>${id ? 'Edit patrol' : 'New patrol'}</h2><form><label>Patrol name</label><input name="name" value="${esc(p.name)}" required>
+      <label>Members (one per line)</label><textarea name="members" rows="6">${esc((p.members || []).join('\n'))}</textarea><div class="err"></div>
+      <div class="row">${id ? delBtn('deletePatrol', `data-a="${id}"`) : ''}<span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`,
+      d => call('savePatrol', { id, name: d.name, members: d.members }));
+    bindDel();
+  }
+  function eventForm(id) {
+    const e = id ? S.events.find(x => x.id === id) : {};
+    dialog(`<h2>${id ? 'Edit event' : 'New event'}</h2><form><label>Event name</label><input name="name" value="${esc(e.name)}" required>
+      <div class="two"><div><label>Starts</label><input type="date" name="start" value="${esc(e.start)}"></div><div><label>Ends</label><input type="date" name="end" value="${esc(e.end)}"></div></div><div class="err"></div>
+      <div class="row">${id ? delBtn('deleteEvent', `data-a="${id}"`) : ''}<span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`,
+      d => call('saveEvent', { id, name: d.name, start: d.start, end: d.end }));
+    bindDel();
+  }
+  function epForm(eventId, id) {
+    const ev = S.events.find(x => x.id === eventId), p = id ? ev.patrols.find(x => x.id === id) : {};
+    dialog(`<h2>${id ? 'Edit' : 'New'} patrol at ${esc(ev.name)}</h2><form><label>Patrol name</label><input name="name" value="${esc(p.name)}" required>
+      <label>Members (one per line)</label><textarea name="members" rows="6">${esc((p.members || []).join('\n'))}</textarea><div class="err"></div>
+      <div class="row">${id ? delBtn('deleteEventPatrol', `data-a="${eventId}" data-b="${id}"`) : ''}<span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`,
+      d => call('saveEventPatrol', { id, eventId, name: d.name, members: d.members }));
+    bindDel();
+  }
+  function bindDel() {
+    const b = $('#dlg [data-del]'); if (!b) return;
+    b.onclick = async () => { if (!confirm('Delete this?')) return; const r = await call(b.dataset.del, b.dataset.a, ...(b.dataset.b ? [b.dataset.b] : [])); if (r.ok) closeDlg(); else $('#dlg .err').textContent = r.error; };
   }
 
   /* items */
@@ -324,6 +432,9 @@
     L.addTask(s, fak.id, 'Check contents & expiry dates', 30, a(-45));
     L.addTask(s, gaz.id, 'Inspect frame & fabric', 365, a(-100));
     tent.tasks[0].lastDone = a(-95); fak.tasks[0].lastDone = a(-10); stove.tasks[0].lastDone = a(-20);
+    const eagles = L.savePatrol(s, { name: 'Eagles', members: 'Sam\nJo\nLee\nPriya' }, t), hawks = L.savePatrol(s, { name: 'Hawks', members: 'Alex\nMo\nBen' }, t);
+    const camp = L.saveEvent(s, { name: 'Summer Camp', start: a(20), end: a(24) }, t);
+    const owls = L.saveEventPatrol(s, { eventId: camp.id, name: 'Owls', members: 'Al\nBea\nCal\nDee' }, t);
     const bk = (it, qty, st, en, who, why, out, ret) => { const b = L.createBooking(s, { itemId: it.id, qty, start: st, end: en, borrower: who, purpose: why }, a(-30)).booking; if (out) L.checkOut(s, b.id, st); if (ret) L.returnBooking(s, b.id, { qty }, en); return b; };
     bk(tent, 5, a(-9), a(-7), 'Scouts', 'Weekend camp', true, true);
     bk(tent, 4, a(-4), a(-2), 'Explorers', 'Hike & camp', true, false);   // overdue
@@ -332,6 +443,9 @@
     bk(gaz, 1, a(0), a(1), 'Beavers', 'Fete stall', true, false);
     bk(ruck, 8, a(10), a(12), 'Explorers', 'Duke of Edinburgh practice', false);
     bk(fak, 2, a(20), a(24), 'Scouts', 'Summer camp', false);
+    L.createBooking(s, { itemId: tent.id, qty: 2, start: a(20), end: a(24), assign: { type: 'eventPatrol', eventId: camp.id, epId: owls.id } }, a(-30));
+    L.createBooking(s, { itemId: stove.id, qty: 2, start: a(12), end: a(13), assign: { type: 'patrol', patrolId: eagles.id } }, a(-30));
+    L.createBooking(s, { itemId: gaz.id, qty: 1, start: a(20), end: a(24), assign: { type: 'event', eventId: camp.id } }, a(-30));
     L.reportIssue(s, stove.id, 1, 'Burner dented, leaking fuel', a(-3));
     return call('replaceState', s);
   }
@@ -355,7 +469,14 @@
     caltoday: () => { const n = new Date(); cal.y = n.getFullYear(); cal.m = n.getMonth(); render(); },
     day: e => dayDialog(e.d),
     bktab: e => { bkTab = e.v; render(); },
-    newbooking: e => bookingForm({ start: e.d, itemId: e.item }),
+    newbooking: e => {
+      const pre = { start: e.d, itemId: e.item };
+      if (e.assign) { const [t, id] = e.assign.split(':'), ev = S.events.find(x => x.id === id); pre.assign = { type: t, eventId: id }; if (ev && ev.start) { pre.start = ev.start; pre.end = ev.end; } }
+      bookingForm(pre);
+    },
+    addpatrol: () => patrolForm(), editpatrol: e => patrolForm(e.id),
+    addevent: () => eventForm(), editevent: e => eventForm(e.id),
+    addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),
     checkout: async e => { const r = await call('checkOut', e.id); if (r.ok) { closeDlg(); toast('Checked out'); } else toast(r.error); },
     cancel: async e => { if (!confirm('Cancel this booking?')) return; const r = await call('cancelBooking', e.id); if (r.ok) closeDlg(); else toast(r.error); },
     return: e => returnForm(e.id),

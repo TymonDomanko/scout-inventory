@@ -43,6 +43,15 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   r = await viewer('/api/state'); assert.strictEqual(r.state.bookings.length, 1);
   assert(r.state.log[0].who); ok('actions record who did them');
   const v = r.version; assert((await viewer('/api/state?since=' + v)).unchanged); ok('polling reports unchanged');
+  // patrols & events via the API
+  r = await leader('/api/op', { op: 'saveEvent', args: [{ name: 'Camp', start: today, end: today }], today }); assert(r.ok && r.id);
+  const evId = r.id;
+  r = await leader('/api/op', { op: 'saveEventPatrol', args: [{ eventId: evId, name: 'Owls', members: 'Al\nBea' }], today }); assert(r.ok);
+  const epId = r.id; assert.deepStrictEqual(r.state.events[0].patrols[0].members, ['Al', 'Bea']);
+  assert((await viewer('/api/op', { op: 'savePatrol', args: [{ name: 'X' }], today })).status === 403); ok('viewer cannot add patrols');
+  r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: id, qty: 1, start: today, end: today, assign: { type: 'eventPatrol', eventId: evId, epId } }], today });
+  assert(r.ok && r.booking.borrower === 'Camp – Owls'); ok('book for an event patrol');
+  assert((await leader('/api/op', { op: 'cancelBooking', args: [r.booking.id], today })).ok);
   // return flow with damage
   const bid = r.state.bookings[0].id;
   assert((await leader('/api/op', { op: 'checkOut', args: [bid], today })).ok);
