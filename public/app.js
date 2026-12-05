@@ -192,6 +192,7 @@
     const t = as.type || 'patrol', ps = S.patrols || [], evs = S.events || [];
     let h = `<label>Who is it for?</label><select name="atype" data-as>${[['patrol', 'A patrol'], ['event', 'An event'], ['eventPatrol', 'A patrol at an event'], ['other', 'Someone else']].map(([v, n]) => opt(v, n, t === v)).join('')}</select>`;
     const evSel = () => `<label>Event</label><select name="eventId" data-as>${opt('', 'Choose…', !as.eventId)}${evs.map(e => opt(e.id, e.name + (e.start ? ' (' + fd(e.start) + ')' : ''), as.eventId === e.id)).join('')}${opt('__new', '➕ New event…', as.eventId === '__new')}</select>
+      ${(() => { const ev = evs.find(e => e.id === as.eventId); return ev && ev.start ? `<div class="small muted" style="margin-top:.3rem">📅 ${esc(ev.name)} runs ${fd(ev.start)}${ev.end && ev.end !== ev.start ? ' → ' + fd(ev.end) : ''}. The dates above were filled in from it – <b>you can change the return date</b> if this comes back earlier or later than the event ends. It won't change the event. <a href="#" data-act="useevent">Use event dates</a></div>` : ''; })()}
       ${as.eventId === '__new' ? `<div class="two"><div><label>Event name</label><input name="ne_name" value="${esc(as.ne_name)}" placeholder="e.g. Summer Camp"></div><div></div></div>
       <div class="two"><div><label>Starts</label><input type="date" name="ne_start" value="${esc(as.ne_start || (document.querySelector('#bk-start') || {}).value || '')}"></div><div><label>Ends</label><input type="date" name="ne_end" value="${esc(as.ne_end || '')}"></div></div>` : ''}`;
     if (t === 'patrol') {
@@ -264,7 +265,7 @@
       <label>Quantity</label><input type="number" name="qty" id="bk-qty" min="1" value="1" style="max-width:140px">
       <div id="as-box">${assignHtml()}</div>
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
-      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> Check out now <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
+      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
       <div id="bk-av" class="small" style="margin-top:.5rem"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book it</button></div></form>`,
       async d => {
@@ -293,7 +294,7 @@
       <div><label>Until (returned by)</label><input type="date" name="end" id="bk-end" value="${pre.end || pre.start || t}" required></div></div>
       <div id="as-box">${assignHtml()}</div>
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
-      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> Check out now <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
+      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
       <h3>Items</h3><input id="mb-q" type="search" placeholder="Filter items…" style="margin-bottom:.4rem">
       <div id="mb-items" style="max-height:38vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row mbrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code + ' ' + i.category).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''} <span class="small" data-av="${i.id}"></span></div><input type="number" name="q_${i.id}" min="0" value="0" style="width:80px"></div>`).join('')}</div>
       <div id="mb-sum" class="small muted" style="margin-top:.4rem"></div><div class="err"></div>
@@ -595,6 +596,12 @@
         <div class="small muted">Making it later is checked against other bookings – if there isn't enough stock for an item, nothing is changed and you're told which one.</div><div class="err"></div>
         <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Move return date</button></div></form>`,
         async d => { const r = await call('moveEventReturn', e.id, d.end); if (r.ok) toast(`Return date moved${r.count ? ` for ${r.count} booking${r.count === 1 ? '' : 's'}` : ''}`); return r; });
+    },
+    useevent: () => {
+      const ev = (S.events || []).find(x => x.id === as.eventId); if (!ev || !ev.start) return;
+      const co = $('#dlg [name=co]'), t = todayStr(), en = ev.end || ev.start;
+      if (co && co.checked) $('#bk-end').value = en < t ? t : en; else { $('#bk-start').value = ev.start; $('#bk-end').value = en; }
+      $('#bk-start').dispatchEvent(new Event('change', { bubbles: true }));
     },
     addpatrol: () => patrolForm(), editpatrol: e => patrolForm(e.id),
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
