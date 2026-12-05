@@ -68,3 +68,6 @@ Bookings can be assigned to **a patrol**, **an event**, **a patrol at an event**
 **Patrols & Events → event → 📅 Move return date** changes the return date of everything still booked or out for that event (the event itself and all its patrols) and the event's own end date. Extending is checked against other bookings' stock; if any item can't be held that long, nothing changes and the message names it. Items that were overdue stop being overdue once the new date is in the future.
 
 **Booking for an event:** the dates are filled in from the event, but the return date is yours to change (earlier or later than the event ends) – it only affects that booking. **Use event dates** resets them.
+
+## Compulsory return checklists
+Each item has a **Checklist on return** setting: *Optional* (shown as a reminder) or *Compulsory* (every line must be ticked before a return can be confirmed). Set it when adding or editing an item – a compulsory checklist needs at least one line. It applies to single returns and mass returns, and the server enforces it, not just the form. Ticking means "I've checked this"; anything wrong is still reported as damaged so the unit goes to maintenance. Items without the setting stay optional.
