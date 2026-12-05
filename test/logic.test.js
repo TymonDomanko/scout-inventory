@@ -132,4 +132,19 @@ t('old data without patrols/events still works', () => {
   const s = { items: [], bookings: [], log: [], settings: {} };
   assert(L.savePatrol(s, { name: 'Hawks' }, T).ok && s.patrols.length === 1);
 });
+t('mass booking is all-or-nothing and merges duplicate lines', () => {
+  const { s, tents } = mk();
+  const stove = L.saveItem(s, { name: 'Stove', total: 3 }, T).item;
+  const p = L.savePatrol(s, { name: 'Eagles' }, T);
+  const base = { assign: { type: 'patrol', patrolId: p.id }, start: '2026-12-10', end: '2026-12-12', purpose: 'Camp' };
+  let r = L.createBookings(s, Object.assign({ lines: [{ itemId: tents.id, qty: 2 }, { itemId: stove.id, qty: 3 }, { itemId: tents.id, qty: 1 }, { itemId: stove.id, qty: 0 }] }, base), T);
+  assert(r.ok && r.count === 2 && s.bookings.length === 2);
+  assert.strictEqual(s.bookings.find(b => b.itemId === tents.id).qty, 3);
+  assert(s.bookings.every(b => b.borrower === 'Eagles' && b.purpose === 'Camp'));
+  // second request: tents fit (2 left) but stoves don't -> nothing is booked
+  r = L.createBookings(s, Object.assign({ lines: [{ itemId: tents.id, qty: 2 }, { itemId: stove.id, qty: 1 }] }, base), T);
+  assert(!r.ok && /Stove/.test(r.error)); assert.strictEqual(s.bookings.length, 2);
+  assert(!L.createBookings(s, Object.assign({ lines: [] }, base), T).ok);
+  assert(!L.createBookings(s, { lines: [{ itemId: tents.id, qty: 1 }], start: T, end: T }, T).ok); // needs a borrower
+});
 console.log(n + ' tests passed');

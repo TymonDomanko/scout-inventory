@@ -176,7 +176,7 @@
       overdue: b => (b.status === 'out' && b.end < t) || (b.status === 'booked' && b.end < t),
       past: b => b.status === 'returned' || b.status === 'cancelled' }[bkTab];
     const xs = S.bookings.filter(f).sort((a, b) => bkTab === 'past' ? b.end.localeCompare(a.end) : a.start.localeCompare(b.start));
-    return `<div class="row"><h2 class="sp">Bookings</h2><button class="pri" data-act="newbooking">+ New booking</button></div>
+    return `<div class="row"><h2 class="sp">Bookings</h2><button data-act="massbook">+ Mass booking</button><button class="pri" data-act="newbooking">+ New booking</button></div>
     <div class="tabs">${[['active', 'Out & upcoming'], ['overdue', 'Overdue'], ['past', 'History']].map(([k, n]) => `<button data-act="bktab" data-v="${k}" class="${bkTab === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${xs.map(bookingCard).join('') || '<p class="muted">Nothing here.</p>'}`;
   }
@@ -224,6 +224,18 @@
     if (epId === '__new') { const r = await call('saveEventPatrol', { eventId, name: d.nep_name, members: d.nep_members }); if (!r.ok) return r; epId = r.id; }
     return { ok: true, assign: { type: 'eventPatrol', eventId, epId } };
   }
+  function bindAssign() {
+  $('#dlg').onchange = e => {
+    if (!e.target.hasAttribute('data-as')) return;
+    as = Object.assign(as, Object.fromEntries(new FormData($('#dlg form'))));
+    as.type = as.atype || as.type;
+    if (e.target.name === 'atype') { as.eventId = as.epId = as.patrolId = ''; }
+    if (e.target.name === 'eventId') as.epId = '';
+    $('#as-box').innerHTML = assignHtml();
+    const ev = (S.events || []).find(x => x.id === as.eventId);
+    if (e.target.name === 'eventId' && ev && ev.start) { $('#bk-start').value = ev.start; $('#bk-end').value = ev.end || ev.start; $('#bk-start').dispatchEvent(new Event('change')); }
+  };
+  }
   function bookingForm(pre) {
     pre = pre || {};
     as = { type: pre.assign ? pre.assign.type : 'patrol', patrolId: (pre.assign || {}).patrolId, eventId: (pre.assign || {}).eventId, epId: (pre.assign || {}).epId };
@@ -242,16 +254,7 @@
         const a = await resolveAssign(d); if (!a.ok) return a;
         const r = await call('createBooking', Object.assign({}, d, { assign: a.assign })); if (r.ok) toast('Booked'); return r;
       });
-    $('#dlg').onchange = e => {
-      if (!e.target.hasAttribute('data-as')) return;
-      as = Object.assign(as, Object.fromEntries(new FormData($('#dlg form'))));
-      as.type = as.atype || as.type;
-      if (e.target.name === 'atype') { as.eventId = as.epId = as.patrolId = ''; }
-      if (e.target.name === 'eventId') as.epId = '';
-      $('#as-box').innerHTML = assignHtml();
-      const ev = (S.events || []).find(x => x.id === as.eventId);
-      if (e.target.name === 'eventId' && ev && ev.start) { $('#bk-start').value = ev.start; $('#bk-end').value = ev.end || ev.start; $('#bk-start').dispatchEvent(new Event('change')); }
-    };
+    bindAssign();
     const upd = () => {
       const it = item($('#bk-item').value), s = $('#bk-start').value, e = $('#bk-end').value;
       if (!it || !s || !e || e < s) { $('#bk-av').textContent = ''; return; }
@@ -261,6 +264,42 @@
     };
     ['bk-item', 'bk-start', 'bk-end'].forEach(id => $('#' + id).oninput = upd);
     $('#bk-start').addEventListener('change', () => { if ($('#bk-end').value < $('#bk-start').value) $('#bk-end').value = $('#bk-start').value; upd(); });
+    upd();
+  }
+  function massBookingForm(pre) {
+    pre = pre || {};
+    if (!S.items.length) return toast('Add an item first.');
+    const t = todayStr();
+    as = { type: pre.assign ? pre.assign.type : 'patrol', patrolId: (pre.assign || {}).patrolId, eventId: (pre.assign || {}).eventId, epId: (pre.assign || {}).epId };
+    dialog(`<h2>Mass booking</h2><p class="small muted" style="margin-top:0">Book lots of items for the same people and dates. If anything isn't available, nothing is booked.</p><form>
+      <div class="two"><div><label>From</label><input type="date" name="start" id="bk-start" value="${pre.start || t}" required></div>
+      <div><label>Until (returned by)</label><input type="date" name="end" id="bk-end" value="${pre.end || pre.start || t}" required></div></div>
+      <div id="as-box">${assignHtml()}</div>
+      <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
+      <h3>Items</h3><input id="mb-q" type="search" placeholder="Filter items…" style="margin-bottom:.4rem">
+      <div id="mb-items" style="max-height:38vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row mbrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code + ' ' + i.category).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''} <span class="small" data-av="${i.id}"></span></div><input type="number" name="q_${i.id}" min="0" value="0" style="width:80px"></div>`).join('')}</div>
+      <div id="mb-sum" class="small muted" style="margin-top:.4rem"></div><div class="err"></div>
+      <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book everything</button></div></form>`,
+      async d => {
+        const lines = Object.keys(d).filter(k => k.startsWith('q_') && parseInt(d[k], 10) > 0).map(k => ({ itemId: k.slice(2), qty: parseInt(d[k], 10) }));
+        if (!lines.length) return { ok: false, error: 'Enter a quantity for at least one item.' };
+        const a = await resolveAssign(d); if (!a.ok) return a;
+        const r = await call('createBookings', { assign: a.assign, borrower: d.borrower, start: d.start, end: d.end, purpose: d.purpose, lines });
+        if (r.ok) toast(`Booked ${r.count} item${r.count === 1 ? '' : 's'}`); return r;
+      });
+    bindAssign();
+    const upd = () => {
+      const s0 = $('#bk-start').value, e0 = $('#bk-end').value, ok = s0 && e0 && e0 >= s0;
+      let n = 0, u = 0;
+      for (const it of S.items) {
+        const span = $(`#dlg [data-av="${it.id}"]`), inp = $(`#dlg [name="q_${it.id}"]`); if (!span) continue;
+        if (ok) { const av = Math.max(0, L.available(it, S.bookings, s0, e0, todayStr())); span.className = 'small tag ' + (av ? 'grn' : 'red'); span.textContent = `${av} of ${it.total} free`; inp.max = av; if (parseInt(inp.value, 10) > av) inp.value = av; }
+        const q = parseInt(inp.value, 10) || 0; if (q > 0) { n++; u += q; }
+      }
+      $('#mb-sum').textContent = n ? `${n} item type${n === 1 ? '' : 's'}, ${u} unit${u === 1 ? '' : 's'} selected` : 'Nothing selected yet.';
+    };
+    $('#dlg form').addEventListener('input', e => { if (e.target.id === 'mb-q') { const q = e.target.value.toLowerCase(); document.querySelectorAll('#dlg .mbrow').forEach(r => r.style.display = r.dataset.n.includes(q) ? '' : 'none'); return; } upd(); });
+    $('#dlg form').addEventListener('change', () => setTimeout(upd, 0));
     upd();
   }
   function returnForm(id) {
@@ -287,12 +326,12 @@
     const ps = (S.patrols || []).slice().sort((a, b) => a.name.localeCompare(b.name)), evs = (S.events || []).slice().sort((a, b) => (b.start || '').localeCompare(a.start || ''));
     return `<div class="row"><h2 class="sp">Patrols &amp; Events</h2></div>
     <div class="row"><h3 class="sp">Patrols</h3><button class="pri" data-act="addpatrol">+ Patrol</button></div>
-    ${ps.map(p => `<div class="card"><div class="row"><b class="sp">${esc(p.name)}</b><button class="sm" data-act="editpatrol" data-id="${p.id}">Edit</button></div>${memberLine(p.members)}${holdings(a => a.patrolId === p.id)}</div>`).join('') || '<p class="muted small">No patrols yet. They are also created when you book something for a new patrol.</p>'}
+    ${ps.map(p => `<div class="card"><div class="row"><b class="sp">${esc(p.name)}</b><button class="sm" data-act="massbook" data-assign="patrol:${p.id}">+ Book items</button><button class="sm" data-act="editpatrol" data-id="${p.id}">Edit</button></div>${memberLine(p.members)}${holdings(a => a.patrolId === p.id)}</div>`).join('') || '<p class="muted small">No patrols yet. They are also created when you book something for a new patrol.</p>'}
     <div class="row"><h3 class="sp">Events</h3><button class="pri" data-act="addevent">+ Event</button></div>
     ${evs.map(e => `<div class="card"><div class="row"><b class="sp">${esc(e.name)}</b><span class="small muted">${e.start ? fd(e.start) + (e.end && e.end !== e.start ? ' → ' + fd(e.end) : '') : 'no dates'}</span><button class="sm" data-act="editevent" data-id="${e.id}">Edit</button></div>
       ${holdings(a => a.type === 'event' && a.eventId === e.id)}
-      ${(e.patrols || []).map(p => `<div class="card" style="margin-left:1rem;background:#fafcfb"><div class="row"><span class="sp">🏕 <b>${esc(p.name)}</b></span><button class="sm" data-act="editep" data-event="${e.id}" data-id="${p.id}">Edit</button></div>${memberLine(p.members)}${holdings(a => a.epId === p.id)}</div>`).join('')}
-      <div style="margin-top:.4rem"><button class="sm" data-act="addep" data-event="${e.id}">+ Patrol for this event</button> <button class="sm" data-act="newbooking" data-assign="event:${e.id}">+ Book for event</button></div></div>`).join('') || '<p class="muted small">No events yet.</p>'}`;
+      ${(e.patrols || []).map(p => `<div class="card" style="margin-left:1rem;background:#fafcfb"><div class="row"><span class="sp">🏕 <b>${esc(p.name)}</b></span><button class="sm" data-act="massbook" data-assign="eventPatrol:${e.id}:${p.id}">+ Book items</button><button class="sm" data-act="editep" data-event="${e.id}" data-id="${p.id}">Edit</button></div>${memberLine(p.members)}${holdings(a => a.epId === p.id)}</div>`).join('')}
+      <div style="margin-top:.4rem"><button class="sm" data-act="addep" data-event="${e.id}">+ Patrol for this event</button> <button class="sm" data-act="massbook" data-assign="event:${e.id}">+ Book items for event</button></div></div>`).join('') || '<p class="muted small">No events yet.</p>'}`;
   }
   function delBtn(act, data) { return `<button type="button" class="dng" data-del="${act}" ${data}>Delete</button>`; }
   function patrolForm(id) {
@@ -473,6 +512,11 @@
       const pre = { start: e.d, itemId: e.item };
       if (e.assign) { const [t, id] = e.assign.split(':'), ev = S.events.find(x => x.id === id); pre.assign = { type: t, eventId: id }; if (ev && ev.start) { pre.start = ev.start; pre.end = ev.end; } }
       bookingForm(pre);
+    },
+    massbook: e => {
+      const pre = { start: e.d };
+      if (e.assign) { const [t, id, ep] = e.assign.split(':'), ev = S.events.find(x => x.id === id); pre.assign = t === 'patrol' ? { type: t, patrolId: id } : { type: t, eventId: id, epId: ep }; if (ev && ev.start) { pre.start = ev.start; pre.end = ev.end; } }
+      massBookingForm(pre);
     },
     addpatrol: () => patrolForm(), editpatrol: e => patrolForm(e.id),
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
