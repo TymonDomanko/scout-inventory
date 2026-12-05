@@ -70,7 +70,7 @@ Bookings can be assigned to **a patrol**, **an event**, **a patrol at an event**
 **Booking for an event:** the dates are filled in from the event, but the return date is yours to change (earlier or later than the event ends) – it only affects that booking. **Use event dates** resets them.
 
 ## Compulsory return checklists
-Each item has a **Checklist on return** setting: *Optional* (shown as a reminder) or *Compulsory* (every line must be ticked before a return can be confirmed). Set it when adding or editing an item – a compulsory checklist needs at least one line. It applies to single returns and mass returns, and the server enforces it, not just the form. Ticking means "I've checked this"; anything wrong is still reported as damaged so the unit goes to maintenance. Items without the setting stay optional.
+Each item has a **Checklist on return** setting: *Optional* or *Compulsory* (every line must be marked pass or fail before a return can be confirmed). Each line is marked **Pass** or **Fail**. Set it when adding or editing an item – a compulsory checklist needs at least one line. It applies to single returns and mass returns, and the server enforces it, not just the form. A **Fail** must be matched with how many units are affected (the form pre-fills 1); those units go to the maintenance list with a note like "Failed: No tears – flysheet ripped". **Mark all pass** speeds up the common case. Each return's results are saved with the booking and summarised in the History. Items without the setting stay optional.
 
 ## Bundles (items that must be booked together)
 Give items the same **bundle name** (item form → "Must be booked together with…"), e.g. *Sleeping bag* and *Sleeping bag liner* → "Sleeping kit". From then on:

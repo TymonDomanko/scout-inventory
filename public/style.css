@@ -53,3 +53,7 @@ dialog::backdrop{background:#0006}
 header .sp{flex:1}#who .tag{background:rgba(255,255,255,.25);color:#fff}
 .auth{max-width:420px;margin:2rem auto}
 body.viewer [data-act=newbooking],body.viewer [data-act=massbook],body.viewer [data-act=masscheckout],body.viewer [data-act=massreturn],body.viewer [data-act=checkout],body.viewer [data-act=return],body.viewer [data-act=cancel],body.viewer [data-act=additem],body.viewer [data-act=edititem],body.viewer [data-act=addtask],body.viewer [data-act=issue],body.viewer [data-act=taskdone],body.viewer [data-act=taskdel],body.viewer [data-act=resolve]{display:none}
+
+.pf{display:inline-flex;gap:.25rem;align-items:center;margin:0;padding:.1rem .5rem;border:1px solid var(--bd);border-radius:6px;color:inherit;font-size:.85rem;cursor:pointer}
+.pf.pass:has(input:checked){background:var(--g2);border-color:var(--g);color:var(--g);font-weight:600}
+.pf.fail:has(input:checked){background:var(--redbg);border-color:var(--red);color:var(--red);font-weight:600}

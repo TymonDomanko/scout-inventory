@@ -162,6 +162,11 @@
     const m = L.membersFor(S, b.assign);
     return m.length ? `<div class="small muted">👥 ${esc(m.join(', '))}</div>` : '';
   }
+  function checkSummary(b) {
+    const c = (b.checkLog || [])[b.checkLog ? b.checkLog.length - 1 : 0]; if (!c) return '';
+    const f = c.results.filter(x => x.result === 'fail'), p = c.results.filter(x => x.result === 'pass').length;
+    return `<div class="small ${f.length ? '' : 'muted'}">☑ Return check: ${p} pass${f.length ? `, <span class="tag red">${f.length} fail</span> ${esc(f.map(x => x.line).join(', '))}` : ''}</div>`;
+  }
   function partners(b) {
     if (!b.bundleGroup) return '';
     const o = S.bookings.filter(x => x.bundleGroup === b.bundleGroup && x.id !== b.id && x.status !== 'cancelled').map(x => (item(x.itemId) || {}).name);
@@ -173,7 +178,7 @@
     const btns = b.status === 'booked' ? `<button class="sm pri" data-act="checkout" data-id="${b.id}">Check out</button><button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`
       : b.status === 'out' ? `<button class="sm pri" data-act="return" data-id="${b.id}">Return</button>` : '';
     return `<div class="card row"><div class="sp"><b>${b.qty}× ${esc(it.name)}</b> ${bookingStatus(b)}${b.status === 'out' && b.returned ? ` <span class="tag amb">${left} still out</span>` : ''}
-      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>${members(b)}${partners(b)}</div>${btns}</div>`;
+      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>${members(b)}${partners(b)}${checkSummary(b)}</div>${btns}</div>`;
   }
   function bookings() {
     const t = todayStr();
@@ -335,6 +340,14 @@
   }
   /* mass check-out and mass return: bookings grouped by who has/wants them */
   const groupBy = bs => { const g = {}; for (const b of bs) (g[b.borrower] = g[b.borrower] || []).push(b); return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0])); };
+  // choosing Fail on a checklist line pre-fills "1 damaged" so the failure reaches the maintenance list
+  document.addEventListener('change', e => {
+    if (!(e.target.matches && e.target.matches('#dlg input[type=radio][value=fail]') && e.target.checked)) return;
+    const scope = e.target.closest('[data-chk]'), key = scope && scope.dataset.chk;
+    const dq = key === 'one' ? $('#dlg [name=dq]') : $(`#dlg [name="d_${key}"]`);
+    if (dq && !(parseInt(dq.value, 10) > 0)) dq.value = 1;
+    if (key !== 'one') { const row = $(`#dlg [name="r_${key}"]`); if (row) row.checked = true; }
+  });
   function groupToggle() {
     $('#dlg form').addEventListener('change', e => {
       const t = e.target;
@@ -371,27 +384,29 @@
         ${rows.map(b => { const it = item(b.itemId) || { name: '?', checklist: '' }, left = b.qty - (b.returned || 0);
           return `<div class="mm-row" data-n="${esc(it.name.toLowerCase())}" style="margin:.4rem 0 0 1.4rem;padding-top:.3rem;border-top:1px solid var(--bd)"><label style="display:flex;gap:.5rem;align-items:center;color:inherit;margin:0"><input type="checkbox" name="r_${b.id}" data-in="${esc(who)}"> <span>${left}× ${esc(it.name)} ${b.end < t ? '<span class="tag red">overdue</span>' : `<span class="small muted">due ${fd(b.end)}</span>`}</span></label>
           <div class="row small" style="margin-top:.25rem"><span>Returning</span><input type="number" name="q_${b.id}" min="1" max="${left}" value="${left}" style="width:64px"><span>Damaged</span><input type="number" name="d_${b.id}" min="0" max="${left}" value="0" style="width:64px"><input name="n_${b.id}" placeholder="What's wrong? (if damaged)" class="sp" style="min-width:140px"></div>
-          ${L.checklistLines(it).length ? `<details class="small" ${it.checklistRequired ? 'open' : ''}><summary class="muted">Return checklist ${it.checklistRequired ? '<span class="tag red">compulsory – tick all</span>' : '(optional)'}</summary>${L.checklistLines(it).map((l, i) => `<label style="margin:0;color:inherit;display:flex;gap:.4rem;align-items:center"><input type="checkbox" name="k_${b.id}_${i}"> ${esc(l)}</label>`).join('')}</details>` : ''}</div>`; }).join('')}</div>`).join('')}</div>
+          ${L.checklistLines(it).length ? `<details class="small" data-chk="${b.id}" ${it.checklistRequired ? 'open' : ''}><summary class="muted">Return checklist ${it.checklistRequired ? '<span class="tag red">compulsory – pass or fail each</span>' : '(optional)'}</summary>${checkRows(L.checklistLines(it), 'k_' + b.id + '_', false)}<button type="button" class="sm" data-act="allpass" data-scope="${b.id}">✔ Mark all pass</button></details>` : ''}</div>`; }).join('')}</div>`).join('')}</div>
       <div id="mm-sum" class="small muted"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Return selected</button></div></form>`,
       async d => {
-        const entries = Object.keys(d).filter(k => k.startsWith('r_')).map(k => { const id = k.slice(2); const bk = S.bookings.find(x => x.id === id), n = L.checklistLines(item(bk.itemId)).length; return { id, qty: parseInt(d['q_' + id], 10), damaged: [{ qty: d['d_' + id], note: d['n_' + id] }], checks: Array.from({ length: n }, (_, i) => d[`k_${id}_${i}`] === 'on') }; });
+        const entries = Object.keys(d).filter(k => k.startsWith('r_')).map(k => { const id = k.slice(2); const bk = S.bookings.find(x => x.id === id), n = L.checklistLines(item(bk.itemId)).length; return { id, qty: parseInt(d['q_' + id], 10), damaged: [{ qty: d['d_' + id], note: d['n_' + id] }], checks: Array.from({ length: n }, (_, i) => d[`k_${id}_${i}`] || '') }; });
         const r = await call('returnMany', entries);
         if (r.ok) toast(`Returned ${r.count} booking${r.count === 1 ? '' : 's'}` + (r.flagged ? ` – ${r.flagged} added to maintenance` : '')); return r;
       });
     groupToggle(); $('#dlg form').dispatchEvent(new Event('change'));
   }
+  const checkRows = (lines, prefix, required) => lines.map((l, i) => `<div class="chkline" style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;padding:.15rem 0"><span class="sp" style="min-width:140px">${esc(l)}</span>
+    <label class="pf pass"><input type="radio" name="${prefix}${i}" value="pass" ${required ? 'required' : ''}> Pass</label><label class="pf fail"><input type="radio" name="${prefix}${i}" value="fail" ${required ? 'required' : ''}> Fail</label></div>`).join('');
   function returnForm(id) {
     const b = S.bookings.find(x => x.id === id), it = item(b.itemId), left = b.qty - (b.returned || 0), lines = L.checklistLines(it);
     dialog(`<h2>Return ${esc(it.name)}</h2><p class="muted">${esc(b.borrower)} took ${b.qty}${b.returned ? ` · ${left} still out` : ''}</p><form>
       <label>How many are being returned now?</label><input type="number" name="qty" min="1" max="${left}" value="${left}">
       <div class="small muted">Return fewer than ${left} if some are missing – the rest stay marked as out.</div>
-      ${lines.length ? `<h3>Check on return ${it.checklistRequired ? '<span class="tag red">compulsory</span>' : '<span class="tag">optional</span>'}</h3><div class="card small">${lines.map((l, i) => `<label style="margin:0;color:inherit"><input type="checkbox" name="chk${i}" ${it.checklistRequired ? 'required' : ''}> ${esc(l)}</label>`).join('')}<div class="muted" style="margin-top:.3rem">Tick each one once you've checked it${it.checklistRequired ? ' – all must be ticked to confirm the return' : ''}. Report anything wrong under maintenance below.</div></div>` : ''}
+      ${lines.length ? `<h3>Check on return ${it.checklistRequired ? '<span class="tag red">compulsory</span>' : '<span class="tag">optional</span>'}</h3><div class="card small" data-chk="one">${checkRows(lines, 'chk', it.checklistRequired)}<div class="row" style="margin-top:.4rem"><button type="button" class="sm" data-act="allpass" data-scope="one">✔ Mark all pass</button><span class="muted">${it.checklistRequired ? 'Every line must be marked pass or fail. ' : ''}A fail needs the damaged count below, and goes on the maintenance list.</span></div></div>` : ''}
       <h3>Any maintenance issues?</h3><div class="two"><div><label>How many damaged / need repair</label><input type="number" name="dq" min="0" value="0"></div>
       <div><label>What's wrong?</label><input name="dn" placeholder="e.g. torn flysheet, broken pole"></div></div>
       <div class="small muted">Damaged units are taken out of service and added to the maintenance list.</div>
       <div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Confirm return</button></div></form>`,
-      async d => { const r = await call('returnBooking', id, { qty: d.qty, damaged: [{ qty: d.dq, note: d.dn }], checks: lines.map((_, i) => d['chk' + i] === 'on') });
+      async d => { const r = await call('returnBooking', id, { qty: d.qty, damaged: [{ qty: d.dq, note: d.dn }], checks: lines.map((_, i) => d['chk' + i] || '') });
         if (r.ok) toast(r.flagged ? `Returned – ${r.flagged} added to maintenance list` : 'Returned'); return r; });
   }
 
@@ -466,7 +481,7 @@
       <label>Return checklist (one check per line, shown when returned)</label><textarea name="checklist" rows="3" placeholder="All pegs present&#10;No tears or holes&#10;Clean and dry">${esc(i.checklist)}</textarea>
       <label>Must be booked together with… (bundle name, optional)</label><input name="bundle" list="bundles" value="${esc(i.bundle)}" placeholder="e.g. Sleeping kit"><datalist id="bundles">${[...new Set(S.items.map(i => i.bundle).filter(Boolean))].map(b => `<option value="${esc(b)}">`).join('')}</datalist>
       <div class="small muted">Items with the same bundle name are always booked together, in equal numbers – e.g. give "Sleeping bag" and "Sleeping bag liner" the bundle "Sleeping kit".</div>
-      <label>Checklist on return</label><select name="checklistMode"><option value="optional" ${i.checklistRequired ? '' : 'selected'}>Optional – shown as a reminder</option><option value="compulsory" ${i.checklistRequired ? 'selected' : ''}>Compulsory – every line must be ticked before a return can be confirmed</option></select>
+      <label>Checklist on return</label><select name="checklistMode"><option value="optional" ${i.checklistRequired ? '' : 'selected'}>Optional – shown as a reminder</option><option value="compulsory" ${i.checklistRequired ? 'selected' : ''}>Compulsory – every line must be marked pass or fail before a return can be confirmed</option></select>
       <label>Notes</label><textarea name="notes" rows="2">${esc(i.notes)}</textarea>
       <div class="err"></div><div class="row">${id ? '<button type="button" class="dng" id="delitem">Delete</button>' : ''}<span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`,
       async d => { d.id = id; const r = await call('saveItem', d); if (r.ok) toast('Saved'); return r; });
@@ -620,6 +635,7 @@
       if (co && co.checked) $('#bk-end').value = en < t ? t : en; else { $('#bk-start').value = ev.start; $('#bk-end').value = en; }
       $('#bk-start').dispatchEvent(new Event('change', { bubbles: true }));
     },
+    allpass: e => document.querySelectorAll(`#dlg [data-chk="${e.scope}"] input[value=pass]`).forEach(r => { r.checked = true; }),
     addpatrol: () => patrolForm(), editpatrol: e => patrolForm(e.id),
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
     addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),

@@ -263,4 +263,30 @@ t('bundled items must be booked together, in equal numbers', () => {
   const co = L.createBooking(s, { itemId: bag.id, qty: 1, start: T, end: T, borrower: 'Z', checkOut: true }, T);
   assert(co.ok && co.bookings.every(b => b.status === 'out'));
 });
+t('checklist lines are pass/fail; a fail must be flagged for maintenance', () => {
+  const s = L.newState();
+  const it = L.saveItem(s, { name: 'Tent', total: 4, checklistMode: 'compulsory', checklist: 'Pegs present\nNo tears\nDry' }, T).item;
+  const opt = L.saveItem(s, { name: 'Mug', total: 4, checklist: 'Clean' }, T).item;
+  const out = (item, q = 1) => { const b = L.createBooking(s, { itemId: item.id, qty: q, start: T, end: T, borrower: 'Cubs' }, T).booking; L.checkOut(s, b.id, T); return b; };
+  let b = out(it, 2);
+  assert(!L.returnBooking(s, b.id, { qty: 2, checks: ['pass', 'pass', ''] }, T).ok);              // compulsory: every line answered
+  assert(!L.returnBooking(s, b.id, { qty: 2, checks: ['pass', 'fail', 'pass'] }, T).ok);           // a fail needs affected units
+  assert(/No tears/.test(L.returnBooking(s, b.id, { qty: 2, checks: ['pass', 'fail', 'pass'] }, T).error));
+  assert.strictEqual(b.status, 'out'); assert.strictEqual(it.issues.length, 0);
+  let r = L.returnBooking(s, b.id, { qty: 2, checks: ['pass', 'fail', 'pass'], damaged: [{ qty: 1, note: 'flysheet ripped' }] }, T);
+  assert(r.ok && r.flagged === 1 && b.status === 'returned');
+  assert.strictEqual(it.issues[0].note, 'Failed: No tears – flysheet ripped');
+  assert.deepStrictEqual(b.checkLog[0].results.map(x => x.result), ['pass', 'fail', 'pass']);
+  // all pass is fine; older clients sending true still count as pass
+  b = out(it); assert(L.returnBooking(s, b.id, { qty: 1, checks: ['pass', 'pass', 'pass'] }, T).ok);
+  b = out(it); assert(L.returnBooking(s, b.id, { qty: 1, checks: [true, true, true] }, T).ok);
+  // optional: may skip, but a fail still needs flagging
+  b = out(opt); assert(L.returnBooking(s, b.id, { qty: 1 }, T).ok);
+  b = out(opt); assert(!L.returnBooking(s, b.id, { qty: 1, checks: ['fail'] }, T).ok);
+  assert(L.returnBooking(s, b.id, { qty: 1, checks: ['fail'], damaged: [{ qty: 1 }] }, T).ok);
+  assert.strictEqual(opt.issues[0].note, 'Failed: Clean');
+  // mass return follows the same rules
+  b = out(it); assert(!L.returnMany(s, [{ id: b.id, qty: 1, checks: ['pass', 'fail', 'pass'] }], T).ok);
+  assert(L.returnMany(s, [{ id: b.id, qty: 1, checks: ['pass', 'fail', 'pass'], damaged: [{ qty: 1 }] }], T).ok);
+});
 console.log(n + ' tests passed');
