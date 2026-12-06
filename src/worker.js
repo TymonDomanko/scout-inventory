@@ -87,6 +87,7 @@ async function applyOp(env, user, op, args, today) {
   for (let attempt = 0; attempt < 6; attempt++) {
     const row = await env.DB.prepare('SELECT json,version FROM state WHERE id=1').first();
     const state = JSON.parse(row.json);
+    L.migrateBundles(state);
     let res;
     if (op === 'replaceState') {
       const n = args[0];

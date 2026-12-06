@@ -72,10 +72,16 @@ Bookings can be assigned to **a patrol**, **an event**, **a patrol at an event**
 ## Compulsory return checklists
 Each item has a **Checklist on return** setting: *Optional* or *Compulsory* (every line must be marked pass or fail before a return can be confirmed). Each line is marked **Pass** or **Fail**. Set it when adding or editing an item – a compulsory checklist needs at least one line. It applies to single returns and mass returns, and the server enforces it, not just the form. A **Fail** must be matched with how many units are affected (the form pre-fills 1); those units go to the maintenance list with a note like "Failed: No tears – flysheet ripped". **Mark all pass** speeds up the common case. Each return's results are saved with the booking and summarised in the History. Items without the setting stay optional.
 
-## Bundles (items that must be booked together)
-Give items the same **bundle name** (item form → "Must be booked together with…"), e.g. *Sleeping bag* and *Sleeping bag liner* → "Sleeping kit". From then on:
-- booking one books the others too, in the same number (the form says so and shows free stock for each, capped at the scarcest);
-- in a mass booking, changing one quantity moves the rest, and unequal numbers are refused;
-- if any member is short for the dates, nothing is booked and the message names it;
-- cancelling a not-yet-collected booking cancels its partners too (a partner already collected stays out).
+## Also book (items that come with other items)
+On an item's form, **Also book with this item** lists what gets added automatically whenever that item is booked, and how many per item. Examples:
+- *Stove* → *Gas bottle* ×1, and *Lantern* → *Gas bottle* ×2. Booking 3 lanterns books 6 bottles. A bottle can be listed on as many items as you like, and bottles can still be booked on their own – the link only goes one way.
+- *Sleeping bag* ↔ *Sleeping bag liner*: tick **both ways** so booking either one brings the other.
+
+How it behaves:
+- the booking form shows what will be added and caps the quantity at what stock allows for everything involved;
+- in a mass booking, anything you don't list yourself is added automatically; if you list it with fewer than needed, you're told;
+- if anything is short for the dates, nothing is booked and the message names it;
+- cancelling a not-yet-collected booking cancels what it brought along (collected items stay out), and editing the quantity keeps the ratios;
+- the item list shows "🔗 + Gas bottle" and the item form shows which items bring this one along.
+Old-style shared bundle names are converted to two-way links automatically.
 Check-out and return are still done per booking (use mass check-out / mass return to do them together).
