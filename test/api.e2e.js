@@ -70,7 +70,8 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   const ckId = r.state.items.find(i => i.name === 'Checked tent').id;
   r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: ckId, qty: 1, start: today, end: today, borrower: 'Cubs', checkOut: true }], today }); const ckb = r.booking.id;
   r = await leader('/api/op', { op: 'returnBooking', args: [ckb, { qty: 1 }], today }); assert(!r.ok && /checklist/.test(r.error)); ok('return refused without the compulsory checklist');
-  r = await leader('/api/op', { op: 'returnBooking', args: [ckb, { qty: 1, checks: [true, true] }], today }); assert(r.ok); ok('return allowed once the checklist is ticked');
+  r = await leader('/api/op', { op: 'returnBooking', args: [ckb, { qty: 1, checks: ['pass', 'fail'] }], today }); assert(!r.ok && /Poles/.test(r.error)); ok('a failed checklist line must be flagged for maintenance');
+  r = await leader('/api/op', { op: 'returnBooking', args: [ckb, { qty: 1, checks: ['pass', 'fail'], damaged: [{ qty: 1, note: 'bent' }] }], today }); assert(r.ok && r.state.items.find(i => i.id === ckId).issues[0].note === 'Failed: Poles – bent'); ok('return allowed once every line is answered');
   // bundles via the API
   r = await leader('/api/op', { op: 'saveItem', args: [{ name: 'Sleeping bag', total: 4, bundle: 'Sleeping kit' }], today }); assert(r.ok);
   r = await leader('/api/op', { op: 'saveItem', args: [{ name: 'Sleeping bag liner', total: 2, bundle: 'Sleeping kit' }], today });

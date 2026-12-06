@@ -376,16 +376,22 @@
     const left = b.qty - (b.returned || 0);
     const qty = parseInt(r.qty, 10);
     if (!(qty >= 1 && qty <= left)) return { ok: false, error: `Return between 1 and ${left}.` };
-    const lines = checklistLines(it);
-    if (it.checklistRequired && lines.length && !(Array.isArray(r.checks) && r.checks.length >= lines.length && lines.every((_, i) => r.checks[i] === true)))
-      return { ok: false, error: `Tick every item on the ${it.name} return checklist first.` };
+    // checklist: each line is answered 'pass' or 'fail' (true counts as pass, for older clients)
+    const lines = checklistLines(it), norm = v => (v === true || v === 'pass') ? 'pass' : v === 'fail' ? 'fail' : '';
+    const res = lines.map((_, i) => norm((Array.isArray(r.checks) ? r.checks : [])[i]));
+    if (it.checklistRequired && lines.length && res.some(x => !x))
+      return { ok: false, error: `Mark every item on the ${it.name} return checklist as pass or fail first.` };
+    const failed = lines.filter((_, i) => res[i] === 'fail');
     const bad = (r.damaged || []).filter(d => parseInt(d.qty, 10) > 0);
     const badTotal = bad.reduce((a, d) => a + parseInt(d.qty, 10), 0);
     if (badTotal > qty) return { ok: false, error: 'More damaged items than items returned.' };
+    if (failed.length && !badTotal) return { ok: false, error: `"${failed[0]}" failed on ${it.name} – say how many units are affected so they go on the maintenance list.` };
     b.returned = (b.returned || 0) + qty;
     if (b.returned >= b.qty) { b.status = 'returned'; b.returnedAt = today; }
-    for (const d of bad) it.issues.push({ id: uid(), qty: parseInt(d.qty, 10), note: (d.note || '').trim(),
-      date: today, bookingId: b.id, by: b.borrower, resolved: false });
+    bad.forEach((d, i) => it.issues.push({ id: uid(), qty: parseInt(d.qty, 10),
+      note: [i === 0 && failed.length ? 'Failed: ' + failed.join(', ') : '', (d.note || '').trim()].filter(Boolean).join(' – '),
+      date: today, bookingId: b.id, by: b.borrower, resolved: false }));
+    if (res.some(Boolean)) (b.checkLog = b.checkLog || []).push({ date: today, qty, results: lines.map((l, i) => ({ line: l, result: res[i] })) });
     log(s, `${b.borrower} returned ${qty}× ${it.name}` + (badTotal ? ` (${badTotal} need maintenance)` : '') +
       (b.status === 'out' ? ` – ${b.qty - b.returned} still out` : ''), today);
     return { ok: true, flagged: badTotal };
