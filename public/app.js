@@ -68,14 +68,14 @@
 
   function authView() {
     const join = authMode === 'join', code = join ? decodeURIComponent(location.hash.slice(6)) : '';
-    if (needsSetup) return `<div class="card auth"><h2>Set up your group</h2><p class="muted">You're the first person here, so you'll be the admin. You can invite the other leaders afterwards.</p>
+    if (needsSetup) return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>Set up your group</h2><p class="muted">You're the first person here, so you'll be the admin. You can invite the other leaders afterwards.</p>
       <form data-form="setup"><label>Group name</label><input name="group" placeholder="e.g. 1st Anytown Scouts" required>
       <label>Your name</label><input name="name" autocomplete="username" required><label>Password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
       <div class="err"></div><button class="pri">Create group</button></form></div>`;
-    if (join) return `<div class="card auth"><h2>Join ${esc(groupName)}</h2><form data-form="join"><input type="hidden" name="code" value="${esc(code)}">
+    if (join) return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>Join ${esc(groupName)}</h2><form data-form="join"><input type="hidden" name="code" value="${esc(code)}">
       <label>Your name</label><input name="name" autocomplete="username" required><label>Choose a password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
       <div class="err"></div><button class="pri">Join</button> <a href="#" data-act="authmode" data-v="">I already have an account</a></form></div>`;
-    return `<div class="card auth"><h2>${esc(groupName || 'Scout Inventory')}</h2><form data-form="login"><label>Name</label><input name="name" autocomplete="username" required>
+    return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>${esc(groupName || 'Scout Inventory')}</h2><form data-form="login"><label>Name</label><input name="name" autocomplete="username" required>
       <label>Password</label><input type="password" name="password" autocomplete="current-password" required><div class="err"></div><button class="pri">Sign in</button></form>
       <p class="small muted">New leader? Ask an admin for an invite link.</p></div>`;
   }

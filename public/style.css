@@ -2,7 +2,7 @@
 --red:#c0392b;--redbg:#fbeae8;--amb:#b9770e;--ambbg:#fdf3dc;--blu:#1f5fa8;--blubg:#e5eef9;}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--tx)}
-header{background:var(--g);color:#fff;padding:.5rem 1rem;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.5rem;position:sticky;top:0;z-index:5}
+header{background:#00205b;color:#fff;padding:.5rem 1rem;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.5rem;position:sticky;top:0;z-index:5}
 h1{font-size:1.15rem;margin:0}
 nav{display:flex;gap:.25rem;flex-wrap:wrap}
 nav button{background:transparent;color:#fff;border:0;padding:.45rem .8rem;border-radius:6px;font:inherit;cursor:pointer}
@@ -57,3 +57,6 @@ body.viewer [data-act=newbooking],body.viewer [data-act=massbook],body.viewer [d
 .pf{display:inline-flex;gap:.25rem;align-items:center;margin:0;padding:.1rem .5rem;border:1px solid var(--bd);border-radius:6px;color:inherit;font-size:.85rem;cursor:pointer}
 .pf.pass:has(input:checked){background:var(--g2);border-color:var(--g);color:var(--g);font-weight:600}
 .pf.fail:has(input:checked){background:var(--redbg);border-color:var(--red);color:var(--red);font-weight:600}
+
+header h1{display:flex;align-items:center;gap:.6rem;margin:0}header .logo{height:44px;width:auto;display:block}
+.auth-logo{display:block;margin:0 auto 1rem;height:96px;width:auto;background:#00205b;border-radius:12px;padding:10px}
