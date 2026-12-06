@@ -6,7 +6,6 @@ compatibility_date = "2025-01-01"
 directory = "./public"
 
 [[d1_databases]]
-binding = "DB"
 binding = "scout_inventory"
 database_name = "scout-inventory"
 database_id = "43e5e052-c83b-4b93-a6da-aaac13295c8e"
