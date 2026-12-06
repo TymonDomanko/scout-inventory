@@ -205,4 +205,26 @@ t('moving an event return date updates its bookings, checking stock', () => {
   assert(L.moveEventReturn(s, ev.id, '2026-12-13', '2026-12-12').ok);
   assert(!L.alerts(s, '2026-12-12', 7).some(x => x.type === 'overdue'));
 });
+t('compulsory checklist must be fully ticked to return', () => {
+  const s = L.newState();
+  assert(!L.saveItem(s, { name: 'Tent', total: 2, checklistMode: 'compulsory', checklist: '  ' }, T).ok); // nothing to tick
+  const it = L.saveItem(s, { name: 'Tent', total: 2, checklistMode: 'compulsory', checklist: 'Pegs present\n\nNo tears' }, T).item;
+  assert.strictEqual(it.checklistRequired, true); assert.deepStrictEqual(L.checklistLines(it), ['Pegs present', 'No tears']);
+  const opt = L.saveItem(s, { name: 'Mug', total: 2, checklist: 'Clean' }, T).item; assert.strictEqual(opt.checklistRequired, false);
+  const mk2 = (item, q) => { const b = L.createBooking(s, { itemId: item.id, qty: q, start: T, end: T, borrower: 'Cubs' }, T).booking; L.checkOut(s, b.id, T); return b; };
+  const b = mk2(it, 1);
+  let r = L.returnBooking(s, b.id, { qty: 1 }, T); assert(!r.ok && /checklist/.test(r.error));
+  r = L.returnBooking(s, b.id, { qty: 1, checks: [true, false] }, T); assert(!r.ok);
+  r = L.returnBooking(s, b.id, { qty: 1, checks: [true] }, T); assert(!r.ok);
+  assert.strictEqual(b.status, 'out'); // nothing changed by the refused attempts
+  r = L.returnBooking(s, b.id, { qty: 1, checks: [true, true] }, T); assert(r.ok && b.status === 'returned');
+  // optional checklists never block, and damage can still be reported alongside a full tick
+  const m = mk2(opt, 1); assert(L.returnBooking(s, m.id, { qty: 1 }, T).ok);
+  const b2 = mk2(it, 1); assert(L.returnBooking(s, b2.id, { qty: 1, checks: [true, true], damaged: [{ qty: 1, note: 'torn' }] }, T).ok);
+  // existing items with no setting behave as optional; mass return enforces it too
+  const old = { id: 'x', name: 'Old', total: 1, checklist: 'A', issues: [], tasks: [], history: [] }; s.items.push(old);
+  const b3 = mk2(old, 1); assert(L.returnMany(s, [{ id: b3.id, qty: 1 }], T).ok);
+  const b4 = mk2(it, 1); r = L.returnMany(s, [{ id: b4.id, qty: 1 }], T); assert(!r.ok && /Tent/.test(r.error) && b4.status === 'out');
+  assert(L.returnMany(s, [{ id: b4.id, qty: 1, checks: [true, true] }], T).ok);
+});
 console.log(n + ' tests passed');

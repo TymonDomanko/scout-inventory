@@ -134,17 +134,20 @@
   const nameTaken = (s, name, exceptId) =>
     s.items.some(i => i.id !== exceptId && i.name.trim().toLowerCase() === name.trim().toLowerCase());
 
+  const checklistLines = it => String((it && it.checklist) || '').split('\n').map(x => x.trim()).filter(Boolean);
   function saveItem(s, data, today) {
     const name = (data.name || '').trim();
     if (!name) return { ok: false, error: 'Give the item a name.' };
     if (nameTaken(s, name, data.id)) return { ok: false, error: 'An item with that name already exists.' };
     const total = parseInt(data.total, 10);
     if (!(total >= 1)) return { ok: false, error: 'Quantity must be at least 1.' };
+    const required = data.checklistRequired === true || data.checklistRequired === 'on' || data.checklistMode === 'compulsory';
+    if (required && !String(data.checklist || '').trim()) return { ok: false, error: 'Add at least one checklist line to make the checklist compulsory.' };
     let it = data.id && s.items.find(i => i.id === data.id);
     if (!it) { it = { id: uid(), issues: [], tasks: [], history: [] }; s.items.push(it); log(s, `Added ${name} (×${total})`, today); }
     Object.assign(it, { name, code: (data.code || '').trim(), category: (data.category || '').trim(),
       location: (data.location || '').trim(), total, minLevel: parseInt(data.minLevel, 10) || 0,
-      checklist: (data.checklist || '').trim(), notes: (data.notes || '').trim() });
+      checklist: (data.checklist || '').trim(), checklistRequired: required, notes: (data.notes || '').trim() });
     return { ok: true, item: it };
   }
   function deleteItem(s, id, today) {
@@ -349,6 +352,9 @@
     const left = b.qty - (b.returned || 0);
     const qty = parseInt(r.qty, 10);
     if (!(qty >= 1 && qty <= left)) return { ok: false, error: `Return between 1 and ${left}.` };
+    const lines = checklistLines(it);
+    if (it.checklistRequired && lines.length && !(Array.isArray(r.checks) && r.checks.length >= lines.length && lines.every((_, i) => r.checks[i] === true)))
+      return { ok: false, error: `Tick every item on the ${it.name} return checklist first.` };
     const bad = (r.damaged || []).filter(d => parseInt(d.qty, 10) > 0);
     const badTotal = bad.reduce((a, d) => a + parseInt(d.qty, 10), 0);
     if (badTotal > qty) return { ok: false, error: 'More damaged items than items returned.' };
@@ -392,7 +398,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };

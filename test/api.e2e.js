@@ -65,6 +65,12 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   assert((await viewer('/api/op', { op: 'moveEventReturn', args: [mvId, '2099-01-01'], today })).status === 403);
   r = await leader('/api/op', { op: 'moveEventReturn', args: [mvId, '2099-01-01'], today }); assert(r.ok && r.count === 1 && r.state.events.find(x => x.id === mvId).end === '2099-01-01'); ok('move event return date');
   assert((await leader('/api/op', { op: 'cancelBooking', args: [r.state.bookings.find(b => b.borrower === 'Moveable').id], today })).ok);
+  // compulsory checklist is enforced by the server
+  r = await leader('/api/op', { op: 'saveItem', args: [{ name: 'Checked tent', total: 1, checklistMode: 'compulsory', checklist: 'Pegs\nPoles' }], today }); assert(r.ok);
+  const ckId = r.state.items.find(i => i.name === 'Checked tent').id;
+  r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: ckId, qty: 1, start: today, end: today, borrower: 'Cubs', checkOut: true }], today }); const ckb = r.booking.id;
+  r = await leader('/api/op', { op: 'returnBooking', args: [ckb, { qty: 1 }], today }); assert(!r.ok && /checklist/.test(r.error)); ok('return refused without the compulsory checklist');
+  r = await leader('/api/op', { op: 'returnBooking', args: [ckb, { qty: 1, checks: [true, true] }], today }); assert(r.ok); ok('return allowed once the checklist is ticked');
   // mass check-out / mass return
   r = await leader('/api/op', { op: 'createBookings', args: [{ borrower: 'Mass', start: today, end: today, lines: [{ itemId: id, qty: 1 }, { itemId: stoveId, qty: 2 }] }], today }); assert(r.ok);
   const mids = r.bookings.map(b => b.id);
