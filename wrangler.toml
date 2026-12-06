@@ -7,7 +7,7 @@ directory = "./public"
 
 [[d1_databases]]
 binding = "DB"
+binding = "scout_inventory"
 database_name = "scout-inventory"
-# Run `npx wrangler d1 create scout-inventory` once and paste the id here (see README).
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "43e5e052-c83b-4b93-a6da-aaac13295c8e"
 migrations_dir = "migrations"
