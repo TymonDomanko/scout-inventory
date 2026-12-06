@@ -337,6 +337,53 @@
     all.forEach(x => { x.status = 'cancelled'; });
     log(s, `Cancelled booking for ${b.borrower}` + (all.length > 1 ? ` (${all.length} bundled items)` : ''), today); return { ok: true, count: all.length };
   }
+  // Edit a booking. Admins can edit any; other people only the ones they made. Booked: dates, quantity, who/what for, purpose.
+  // Already collected (out): only the return date and purpose. Bundle partners change together. All or nothing.
+  function editBooking(s, id, d, today) {
+    const b0 = s.bookings.find(x => x.id === id);
+    if (!b0 || (b0.status !== 'booked' && b0.status !== 'out')) return { ok: false, error: 'Only bookings that are waiting or out can be edited.' };
+    if (s.actorRole && s.actorRole !== 'admin' && !(b0.createdBy && b0.createdBy === s.actor))
+      return { ok: false, error: 'You can only edit bookings you made. Ask an admin to change this one.' };
+    d = d || {};
+    const run = st => {
+      const b = st.bookings.find(x => x.id === id), out = b.status === 'out';
+      const group = b.bundleGroup ? st.bookings.filter(x => x.bundleGroup === b.bundleGroup && (x.status === 'booked' || x.status === 'out')) : [b];
+      const start = out ? b.start : (d.start || b.start), end = d.end || b.end;
+      if (!start || !end) return { ok: false, error: 'Choose start and end dates.' };
+      if (end < start) return { ok: false, error: 'End date is before the start date.' };
+      let qty = b.qty; if (!out) { qty = parseInt(d.qty, 10); if (!(qty >= 1)) return { ok: false, error: 'Quantity must be at least 1.' }; }
+      let borrower = b.borrower, assign = b.assign || null;
+      if (!out) {
+        borrower = (d.borrower || '').trim(); assign = null;
+        if (d.assign && d.assign.type && d.assign.type !== 'other') {
+          const a = d.assign; assign = { type: a.type };
+          if (a.type === 'patrol') assign.patrolId = a.patrolId;
+          else if (a.type === 'event') assign.eventId = a.eventId;
+          else if (a.type === 'eventPatrol') { assign.eventId = a.eventId; assign.epId = a.epId; }
+          else return { ok: false, error: 'Choose who it is for.' };
+          borrower = labelFor(st, assign);
+          if (!borrower) return { ok: false, error: 'That patrol or event no longer exists.' };
+        }
+        if (!borrower) return { ok: false, error: 'Who is borrowing it?' };
+      }
+      const purpose = (d.purpose || '').trim();
+      for (const x of group) {
+        const it = st.items.find(i => i.id === x.itemId), need = x.status === 'out' ? x.qty - (x.returned || 0) : qty;
+        const av = available(it, st.bookings, x.status === 'out' ? x.start : start, end, today, x.id);
+        if (need > av) return { ok: false, error: `Only ${Math.max(av, 0)} of ${it.name} available for those dates.` };
+      }
+      for (const x of group) {
+        x.end = end; x.purpose = purpose;
+        if (x.status === 'booked' && !out) { x.start = start; x.qty = qty; x.borrower = borrower; x.assign = assign; }
+      }
+      log(st, `Edited booking for ${b.borrower}${group.length > 1 ? ` (${group.length} bundled items)` : ''} (${b.start} → ${b.end})`, today);
+      return { ok: true, count: group.length };
+    };
+    const trial = clone(s), r = run(trial);
+    if (!r.ok) return r;
+    Object.keys(s).forEach(k => delete s[k]); Object.assign(s, trial); // the trial copy is the new state
+    return r;
+  }
   function checkOut(s, id, today) {
     const b = s.bookings.find(x => x.id === id);
     if (!b || b.status !== 'booked') return { ok: false, error: 'Booking is not waiting for collection.' };
@@ -429,7 +476,7 @@
   }
 
   const api = { bundleMembers, bundleKey, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
-    taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, checkOut, checkOutMany, returnMany,
+    taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScoutLogic = api;

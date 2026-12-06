@@ -289,4 +289,29 @@ t('checklist lines are pass/fail; a fail must be flagged for maintenance', () =>
   b = out(it); assert(!L.returnMany(s, [{ id: b.id, qty: 1, checks: ['pass', 'fail', 'pass'] }], T).ok);
   assert(L.returnMany(s, [{ id: b.id, qty: 1, checks: ['pass', 'fail', 'pass'], damaged: [{ qty: 1 }] }], T).ok);
 });
+t('editing bookings: owner or admin only; out bookings only move the return date', () => {
+  const { s, tents } = mk();
+  const g = id => s.bookings.find(x => x.id === id);
+  s.actor = 'Sam'; s.actorRole = 'leader';
+  const b = L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-10', end: '2026-12-12', borrower: 'Beavers' }, T).booking;
+  const c = L.createBooking(s, { itemId: tents.id, qty: 2, start: '2026-12-10', end: '2026-12-12', borrower: 'Cubs' }, T).booking;
+  // owner can change dates/qty, but not beyond what is free (their own 3 don't count against them)
+  assert(L.editBooking(s, b.id, { start: '2026-12-11', end: '2026-12-13', qty: 3, borrower: 'Beavers', purpose: 'Camp' }, T).ok);
+  assert.strictEqual(g(b.id).purpose, 'Camp'); assert.strictEqual(g(b.id).start, '2026-12-11');
+  assert(!L.editBooking(s, b.id, { start: '2026-12-11', end: '2026-12-13', qty: 4, borrower: 'Beavers' }, T).ok);
+  assert.strictEqual(g(b.id).qty, 3); // failed edit changes nothing
+  assert(!L.editBooking(s, b.id, { start: '2026-12-14', end: '2026-12-13', qty: 3, borrower: 'Beavers' }, T).ok);
+  // someone else can't, an admin can
+  s.actor = 'Alex'; s.actorRole = 'leader';
+  assert(!L.editBooking(s, b.id, { start: g(b.id).start, end: g(b.id).end, qty: 1, borrower: 'x' }, T).ok);
+  s.actorRole = 'admin';
+  assert(L.editBooking(s, b.id, { start: g(b.id).start, end: g(b.id).end, qty: 1, borrower: 'Beavers' }, T).ok);
+  assert.strictEqual(g(b.id).qty, 1);
+  // once out: only end date and purpose
+  const d = L.createBooking(s, { itemId: tents.id, qty: 1, start: T, end: T, borrower: 'Troop' }, T).booking;
+  assert(L.checkOut(s, d.id, T).ok);
+  assert(L.editBooking(s, d.id, { start: '2030-01-01', end: '2026-12-08', qty: 4, borrower: 'Hacker', purpose: 'Longer' }, T).ok);
+  assert.strictEqual(g(d.id).end, '2026-12-08'); assert.strictEqual(g(d.id).start, T); assert.strictEqual(g(d.id).qty, 1); assert.strictEqual(g(d.id).borrower, 'Troop');
+  assert(!L.editBooking(s, 'nope', {}, T).ok);
+});
 console.log(n + ' tests passed');

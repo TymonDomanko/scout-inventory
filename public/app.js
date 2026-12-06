@@ -177,8 +177,9 @@
     const left = b.qty - (b.returned || 0);
     const btns = b.status === 'booked' ? `<button class="sm pri" data-act="checkout" data-id="${b.id}">Check out</button><button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`
       : b.status === 'out' ? `<button class="sm pri" data-act="return" data-id="${b.id}">Return</button>` : '';
+    const edt = canEdit(b) ? `<button class="sm" data-act="editbooking" data-id="${b.id}">✎ Edit</button>` : '';
     return `<div class="card row"><div class="sp"><b>${b.qty}× ${esc(it.name)}</b> ${bookingStatus(b)}${b.status === 'out' && b.returned ? ` <span class="tag amb">${left} still out</span>` : ''}
-      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>${members(b)}${partners(b)}${checkSummary(b)}</div>${btns}</div>`;
+      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>${members(b)}${partners(b)}${checkSummary(b)}</div>${edt}${btns}</div>`;
   }
   function bookings() {
     const t = todayStr();
@@ -263,22 +264,30 @@
       st.dispatchEvent(new Event('input', { bubbles: true })); st.dispatchEvent(new Event('change', { bubbles: true }));
     });
   }
-  function bookingForm(pre) {
+  // Admins can edit any booking; everyone else only the ones they made.
+  const canEdit = b => (b.status === 'booked' || b.status === 'out') && me && (me.role === 'admin' || (me.role === 'leader' && !!b.createdBy && b.createdBy === me.name));
+  function bookingForm(pre, edit) {
     pre = pre || {};
-    as = { type: pre.assign ? pre.assign.type : 'patrol', patrolId: (pre.assign || {}).patrolId, eventId: (pre.assign || {}).eventId, epId: (pre.assign || {}).epId };
+    const out = !!edit && edit.status === 'out'; // already collected: only the return date and purpose can change
+    as = { type: pre.assign ? pre.assign.type : (edit ? 'other' : 'patrol'), patrolId: (pre.assign || {}).patrolId, eventId: (pre.assign || {}).eventId, epId: (pre.assign || {}).epId, borrower: edit && !pre.assign ? edit.borrower : undefined };
     const t = todayStr();
     if (!S.items.length) return toast('Add an item first.');
-    dialog(`<h2>New booking</h2><form>
-      <label>Item</label><select name="itemId" id="bk-item">${S.items.map(i => `<option value="${i.id}" ${pre.itemId === i.id ? 'selected' : ''}>${esc(i.name)}${i.code ? ' [' + esc(i.code) + ']' : ''}</option>`).join('')}</select>
-      <div class="two"><div><label>From</label><input type="date" name="start" id="bk-start" value="${pre.start || t}" required></div>
+    dialog(`<h2>${edit ? 'Edit booking' : 'New booking'}</h2>${out ? '<p class="small muted" style="margin-top:0">This is already checked out, so only the return date and purpose can change.</p>' : ''}${edit && edit.bundleGroup ? '<p class="small muted" style="margin-top:0">🔗 Bundled items change together.</p>' : ''}<form>
+      <label>Item</label><select name="itemId" id="bk-item" ${edit ? 'disabled' : ''}>${S.items.map(i => `<option value="${i.id}" ${pre.itemId === i.id ? 'selected' : ''}>${esc(i.name)}${i.code ? ' [' + esc(i.code) + ']' : ''}</option>`).join('')}</select>
+      <div class="two"><div><label>From</label><input type="date" name="start" id="bk-start" value="${pre.start || t}" ${out ? 'disabled' : ''} required></div>
       <div><label>Until (returned by)</label><input type="date" name="end" id="bk-end" value="${pre.end || pre.start || t}" required></div></div>
-      <label>Quantity</label><input type="number" name="qty" id="bk-qty" min="1" value="1" style="max-width:140px">
-      <div id="as-box">${assignHtml()}</div>
-      <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
-      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
+      <label>Quantity</label><input type="number" name="qty" id="bk-qty" min="1" value="${edit ? edit.qty : 1}" ${out ? 'disabled' : ''} style="max-width:140px">
+      <div id="as-box" ${out ? 'hidden' : ''}>${assignHtml()}</div>
+      <label>Purpose (optional)</label><input name="purpose" value="${esc(edit ? edit.purpose : '')}" placeholder="e.g. Summer camp">
+      ${edit ? '' : `<label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>`}
       <div id="bk-av" class="small" style="margin-top:.5rem"></div><div class="err"></div>
-      <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book it</button></div></form>`,
+      <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">${edit ? 'Save changes' : 'Book it'}</button></div></form>`,
       async d => {
+        if (edit) {
+          const a = out ? { ok: true, assign: edit.assign } : await resolveAssign(d); if (!a.ok) return a;
+          const r = await call('editBooking', edit.id, { start: d.start, end: d.end, qty: d.qty, borrower: d.borrower, assign: a.assign, purpose: d.purpose });
+          if (r.ok) toast('Booking updated'); return r;
+        }
         const a = await resolveAssign(d); if (!a.ok) return a;
         const r = await call('createBooking', Object.assign({}, d, { assign: a.assign, checkOut: d.co === 'on' })); if (r.ok) toast((d.co === 'on' ? 'Booked and checked out' : 'Booked') + (r.bookings && r.bookings.length > 1 ? ` – ${r.bookings.length} bundled items` : '')); return r;
       });
@@ -287,7 +296,7 @@
       const it = item($('#bk-item').value), s = $('#bk-start').value, e = $('#bk-end').value;
       if (!it || !s || !e || e < s) { $('#bk-av').textContent = ''; return; }
       const group = [it].concat(L.bundleMembers(S, it)), t = todayStr();
-      const avs = group.map(x => Math.max(0, L.available(x, S.bookings, s, e, t))), av = Math.min(...avs);
+      const avs = group.map(x => Math.max(0, L.available(x, S.bookings, s, e, t, edit && x.id === edit.itemId ? edit.id : undefined))), av = Math.min(...avs);
       $('#bk-av').innerHTML = group.length === 1 ? `<span class="tag ${av ? 'grn' : 'red'}">${av} of ${it.total} available</span> for those dates`
         : `<div>${group.map((x, i) => `<span class="tag ${avs[i] ? 'grn' : 'red'}">${esc(x.name)}: ${avs[i]} free</span>`).join(' ')}</div><div style="margin-top:.3rem">🔗 <b>${esc(it.bundle)}</b> bundle – ${group.slice(1).map(x => esc(x.name)).join(', ')} will be booked too, in the same number. You can book up to <b>${av}</b>.</div>`;
       $('#bk-qty').max = av || 1;
@@ -640,6 +649,7 @@
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
     addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),
     checkout: async e => { const r = await call('checkOut', e.id); if (r.ok) { closeDlg(); toast('Checked out'); } else toast(r.error); },
+    editbooking: e => { const b = S.bookings.find(x => x.id === e.id); if (b) bookingForm(Object.assign({}, b), b); },
     cancel: async e => { if (!confirm('Cancel this booking?')) return; const r = await call('cancelBooking', e.id); if (r.ok) closeDlg(); else toast(r.error); },
     return: e => returnForm(e.id),
     additem: () => itemForm(), edititem: e => itemForm(e.id), item: e => itemDetail(e.id),

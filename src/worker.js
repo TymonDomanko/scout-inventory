@@ -17,7 +17,7 @@ function same(a, b) { if (a.length !== b.length) return false; let r = 0; for (l
 const RANK = { viewer: 0, leader: 1, admin: 2 };
 // operation -> minimum role
 const OPS = {
-  saveItem: 'leader', createBooking: 'leader', createBookings: 'leader', checkOutMany: 'leader', returnMany: 'leader', cancelBooking: 'leader', checkOut: 'leader', returnBooking: 'leader',
+  saveItem: 'leader', createBooking: 'leader', createBookings: 'leader', checkOutMany: 'leader', returnMany: 'leader', cancelBooking: 'leader', editBooking: 'leader', checkOut: 'leader', returnBooking: 'leader',
   reportIssue: 'leader', resolveIssue: 'leader', addTask: 'leader', deleteTask: 'leader', completeTask: 'leader',
   savePatrol: 'leader', deletePatrol: 'leader', saveEvent: 'leader', deleteEvent: 'leader', saveEventPatrol: 'leader', moveEventReturn: 'leader', deleteEventPatrol: 'leader',
   deleteItem: 'admin', replaceState: 'admin',
@@ -96,11 +96,11 @@ async function applyOp(env, user, op, args, today) {
       state.actor = user.name; res = { ok: true };
       state.log.unshift({ t: today, msg: 'Data replaced (import/reset)', who: user.name });
     } else {
-      state.actor = user.name;
+      state.actor = user.name; state.actorRole = user.role;
       res = L[op](state, ...args, today);
     }
     if (!res || !res.ok) return json(Object.assign({ ok: false }, res || {}), 200);
-    delete state.actor;
+    delete state.actor; delete state.actorRole;
     // keep the document small: forget returned/cancelled bookings older than two years
     const cutoff = L.addDays(today, -730);
     state.bookings = state.bookings.filter(b => !((b.status === 'returned' || b.status === 'cancelled') && b.end < cutoff));
