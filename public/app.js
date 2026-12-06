@@ -47,9 +47,22 @@
   const borrowers = () => [...new Set(S.bookings.map(b => b.borrower))].sort();
 
   /* ---------- dialog helper ---------- */
+  // Close dates can't be before their start date: the end picker is blocked out before the start and opens on it.
+  const DATE_PAIRS = { start: 'end', ne_start: 'ne_end' };
+  function linkDates(root, changed) {
+    (changed ? [changed] : root.querySelectorAll('input[type=date]')).forEach(st => {
+      const endName = DATE_PAIRS[st.name], f = st.closest('form'), en = endName && f && f.querySelector(`[name="${endName}"]`);
+      if (!en) return;
+      en.min = st.value || '';
+      if (st.value && en.value && en.value < st.value) en.value = st.value;
+    });
+  }
+  document.addEventListener('input', e => { if (e.target.matches && e.target.matches('input[type=date]')) linkDates(document, e.target); });
+  document.addEventListener('change', e => { if (e.target.matches && e.target.matches('input[type=date]')) linkDates(document, e.target); });
   function dialog(html, onSubmit) {
     const d = $('#dlg');
     d.innerHTML = html;
+    linkDates(d);
     d.querySelectorAll('[data-close]').forEach(b => b.onclick = e => { e.preventDefault(); d.close(); });
     const f = d.querySelector('form');
     if (f && onSubmit) f.onsubmit = async e => {
@@ -244,7 +257,7 @@
     as.type = as.atype || as.type;
     if (e.target.name === 'atype') { as.eventId = as.epId = as.patrolId = ''; }
     if (e.target.name === 'eventId') as.epId = '';
-    $('#as-box').innerHTML = assignHtml();
+    $('#as-box').innerHTML = assignHtml(); linkDates($('#as-box'));
     const ev = (S.events || []).find(x => x.id === as.eventId);
     const co = $('#dlg [name=co]');
       if (e.target.name === 'eventId' && ev && ev.start) {
@@ -260,7 +273,7 @@
     co.addEventListener('change', () => {
       const t = todayStr();
       if (co.checked) { st.value = t; st.readOnly = true; st.tabIndex = -1; st.style.pointerEvents = 'none'; st.style.background = '#eef1ef'; st.title = 'Locked to today because it is being checked out now'; en.min = t; if (en.value < t) en.value = t; }
-      else { st.readOnly = false; st.tabIndex = 0; st.style.pointerEvents = ''; st.style.background = ''; st.title = ''; en.min = ''; }
+      else { st.readOnly = false; st.tabIndex = 0; st.style.pointerEvents = ''; st.style.background = ''; st.title = ''; en.min = st.value || ''; }
       st.dispatchEvent(new Event('input', { bubbles: true })); st.dispatchEvent(new Event('change', { bubbles: true }));
     });
   }
@@ -633,7 +646,7 @@
       dialog(`<h2>Move return date – ${esc(ev.name)}</h2>
         <p class="small muted" style="margin-top:0">Changes the return date of everything still booked or out for this event, including its patrols.${ev.end ? ` It's currently <b>${fd(ev.end)}</b>.` : ''}</p>
         ${bs.length ? `<div class="card small">${bs.map(b => `<div>${b.qty - (b.returned || 0) || b.qty}× ${esc((item(b.itemId) || {}).name)} – ${esc(b.borrower)} <span class="muted">${fd(b.start)} → ${fd(b.end)}${b.status === 'out' ? ' · out' : ''}</span></div>`).join('')}</div>` : '<p class="muted small">Nothing is booked or out for this event yet – only the event\'s own date will change.</p>'}
-        <form><label>New return date</label><input type="date" name="end" value="${esc(ev.end || '')}" required>
+        <form><label>New return date</label><input type="date" name="end" value="${esc(ev.end || '')}" ${ev.start ? `min="${esc(ev.start)}"` : ''} required>
         <div class="small muted">Making it later is checked against other bookings – if there isn't enough stock for an item, nothing is changed and you're told which one.</div><div class="err"></div>
         <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Move return date</button></div></form>`,
         async d => { const r = await call('moveEventReturn', e.id, d.end); if (r.ok) toast(`Return date moved${r.count ? ` for ${r.count} booking${r.count === 1 ? '' : 's'}` : ''}`); return r; });
