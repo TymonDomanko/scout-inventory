@@ -71,3 +71,11 @@ Bookings can be assigned to **a patrol**, **an event**, **a patrol at an event**
 
 ## Compulsory return checklists
 Each item has a **Checklist on return** setting: *Optional* (shown as a reminder) or *Compulsory* (every line must be ticked before a return can be confirmed). Set it when adding or editing an item – a compulsory checklist needs at least one line. It applies to single returns and mass returns, and the server enforces it, not just the form. Ticking means "I've checked this"; anything wrong is still reported as damaged so the unit goes to maintenance. Items without the setting stay optional.
+
+## Bundles (items that must be booked together)
+Give items the same **bundle name** (item form → "Must be booked together with…"), e.g. *Sleeping bag* and *Sleeping bag liner* → "Sleeping kit". From then on:
+- booking one books the others too, in the same number (the form says so and shows free stock for each, capped at the scarcest);
+- in a mass booking, changing one quantity moves the rest, and unequal numbers are refused;
+- if any member is short for the dates, nothing is booked and the message names it;
+- cancelling a not-yet-collected booking cancels its partners too (a partner already collected stays out).
+Check-out and return are still done per booking (use mass check-out / mass return to do them together).

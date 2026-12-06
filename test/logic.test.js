@@ -227,4 +227,40 @@ t('compulsory checklist must be fully ticked to return', () => {
   const b4 = mk2(it, 1); r = L.returnMany(s, [{ id: b4.id, qty: 1 }], T); assert(!r.ok && /Tent/.test(r.error) && b4.status === 'out');
   assert(L.returnMany(s, [{ id: b4.id, qty: 1, checks: [true, true] }], T).ok);
 });
+t('bundled items must be booked together, in equal numbers', () => {
+  const s = L.newState();
+  const bag = L.saveItem(s, { name: 'Sleeping bag', total: 10, bundle: 'Sleeping kit' }, T).item;
+  const liner = L.saveItem(s, { name: 'Sleeping bag liner', total: 6, bundle: ' sleeping  KIT ' }, T).item;
+  const mug = L.saveItem(s, { name: 'Mug', total: 10 }, T).item;
+  assert.deepStrictEqual(L.bundleMembers(s, bag).map(i => i.name), ['Sleeping bag liner']);
+  const base = { start: '2026-12-10', end: '2026-12-12', borrower: 'Cubs' };
+  // booking just the bag books the liner too
+  let r = L.createBooking(s, Object.assign({ itemId: bag.id, qty: 4 }, base), T);
+  assert(r.ok && r.bookings.length === 2 && r.booking.itemId === bag.id);
+  assert(s.bookings.every(b => b.qty === 4 && b.status === 'booked'));
+  assert(s.bookings[0].bundleGroup && s.bookings[0].bundleGroup === s.bookings[1].bundleGroup);
+  // only 2 liners left: booking 3 bags fails as a whole, naming the short item
+  r = L.createBooking(s, Object.assign({ itemId: bag.id, qty: 3 }, base), T);
+  assert(!r.ok && /liner/.test(r.error)); assert.strictEqual(s.bookings.length, 2);
+  // mass booking: unequal numbers are refused, equal ones accepted, missing companion added, others unaffected
+  r = L.createBookings(s, Object.assign({ lines: [{ itemId: bag.id, qty: 2 }, { itemId: liner.id, qty: 1 }] }, base), T);
+  assert(!r.ok && /equal numbers/.test(r.error));
+  r = L.createBookings(s, Object.assign({ lines: [{ itemId: liner.id, qty: 2 }, { itemId: mug.id, qty: 5 }] }, base), T);
+  assert(r.ok && r.count === 3); assert(s.bookings.filter(b => b.borrower === 'Cubs' && b.itemId === bag.id).length === 2);
+  assert(!r.bookings.find(b => b.itemId === mug.id).bundleGroup);
+  // cancelling one cancels its partner (but not other bundles' or unrelated bookings)
+  const first = s.bookings[0]; const c = L.cancelBooking(s, first.id, T);
+  assert(c.ok && c.count === 2); assert.strictEqual(s.bookings.filter(b => b.status === 'cancelled').length, 2);
+  assert.strictEqual(s.bookings.filter(b => b.status === 'booked').length, 3 + 0);
+  // a partner already collected stays out; the rest still cancels
+  const g = L.createBooking(s, Object.assign({ itemId: bag.id, qty: 1, start: T, end: T }, { borrower: 'Y' }), T);
+  const bagB = g.bookings.find(b => b.itemId === bag.id), linB = g.bookings.find(b => b.itemId === liner.id);
+  L.checkOut(s, linB.id, T); const c2 = L.cancelBooking(s, bagB.id, T);
+  assert(c2.ok && c2.count === 1 && linB.status === 'out');
+  // plain items are unaffected
+  assert(L.createBooking(s, Object.assign({ itemId: mug.id, qty: 1 }, base), T).bookings === undefined);
+  // checking out right away books and hands over the whole bundle
+  const co = L.createBooking(s, { itemId: bag.id, qty: 1, start: T, end: T, borrower: 'Z', checkOut: true }, T);
+  assert(co.ok && co.bookings.every(b => b.status === 'out'));
+});
 console.log(n + ' tests passed');
