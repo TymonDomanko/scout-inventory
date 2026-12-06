@@ -47,9 +47,22 @@
   const borrowers = () => [...new Set(S.bookings.map(b => b.borrower))].sort();
 
   /* ---------- dialog helper ---------- */
+  // Close dates can't be before their start date: the end picker is blocked out before the start and opens on it.
+  const DATE_PAIRS = { start: 'end', ne_start: 'ne_end' };
+  function linkDates(root, changed) {
+    (changed ? [changed] : root.querySelectorAll('input[type=date]')).forEach(st => {
+      const endName = DATE_PAIRS[st.name], f = st.closest('form'), en = endName && f && f.querySelector(`[name="${endName}"]`);
+      if (!en) return;
+      en.min = st.value || '';
+      if (st.value && en.value && en.value < st.value) en.value = st.value;
+    });
+  }
+  document.addEventListener('input', e => { if (e.target.matches && e.target.matches('input[type=date]')) linkDates(document, e.target); });
+  document.addEventListener('change', e => { if (e.target.matches && e.target.matches('input[type=date]')) linkDates(document, e.target); });
   function dialog(html, onSubmit) {
     const d = $('#dlg');
     d.innerHTML = html;
+    linkDates(d);
     d.querySelectorAll('[data-close]').forEach(b => b.onclick = e => { e.preventDefault(); d.close(); });
     const f = d.querySelector('form');
     if (f && onSubmit) f.onsubmit = async e => {
@@ -68,18 +81,19 @@
 
   function authView() {
     const join = authMode === 'join', code = join ? decodeURIComponent(location.hash.slice(6)) : '';
-    if (needsSetup) return `<div class="card auth"><h2>Set up your group</h2><p class="muted">You're the first person here, so you'll be the admin. You can invite the other leaders afterwards.</p>
+    if (needsSetup) return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>Set up your group</h2><p class="muted">You're the first person here, so you'll be the admin. You can invite the other leaders afterwards.</p>
       <form data-form="setup"><label>Group name</label><input name="group" placeholder="e.g. 1st Anytown Scouts" required>
       <label>Your name</label><input name="name" autocomplete="username" required><label>Password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
       <div class="err"></div><button class="pri">Create group</button></form></div>`;
-    if (join) return `<div class="card auth"><h2>Join ${esc(groupName)}</h2><form data-form="join"><input type="hidden" name="code" value="${esc(code)}">
+    if (join) return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>Join ${esc(groupName)}</h2><form data-form="join"><input type="hidden" name="code" value="${esc(code)}">
       <label>Your name</label><input name="name" autocomplete="username" required><label>Choose a password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
       <div class="err"></div><button class="pri">Join</button> <a href="#" data-act="authmode" data-v="">I already have an account</a></form></div>`;
-    return `<div class="card auth"><h2>${esc(groupName || 'Scout Inventory')}</h2><form data-form="login"><label>Name</label><input name="name" autocomplete="username" required>
+    return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>${esc(groupName || 'Scout Inventory')}</h2><form data-form="login"><label>Name</label><input name="name" autocomplete="username" required>
       <label>Password</label><input type="password" name="password" autocomplete="current-password" required><div class="err"></div><button class="pri">Sign in</button></form>
       <p class="small muted">New leader? Ask an admin for an invite link.</p></div>`;
   }
   function render() {
+    if (S) L.migrateBundles(S);
     document.body.classList.toggle('viewer', !!me && me.role === 'viewer');
     $('#who').innerHTML = me ? `<span class="small">${esc(groupName)} · ${esc(me.name)} <span class="tag">${me.role}</span></span>` : '';
     if (!me) { $('#nav').innerHTML = ''; $('#view').innerHTML = authView(); return; }
@@ -172,13 +186,16 @@
     const o = S.bookings.filter(x => x.bundleGroup === b.bundleGroup && x.id !== b.id && x.status !== 'cancelled').map(x => (item(x.itemId) || {}).name);
     return o.length ? `<div class="small muted">🔗 booked together with ${esc(o.join(', '))}</div>` : '';
   }
+  // "🔗 +Gas bottle ×2" – what booking this item also books
+  const alsoTag = i => { const n = L.needsOf(S, i); return n.length ? ` <span class="tag blu" title="Booking ${esc(i.name)} automatically books these too">🔗 + ${n.map(x => (x.per > 1 ? x.per + '× ' : '') + esc(x.item.name)).join(', ')}</span>` : ''; };
   function bookingCard(b) {
     const it = item(b.itemId) || { name: '(deleted)' };
     const left = b.qty - (b.returned || 0);
     const btns = b.status === 'booked' ? `<button class="sm pri" data-act="checkout" data-id="${b.id}">Check out</button><button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`
       : b.status === 'out' ? `<button class="sm pri" data-act="return" data-id="${b.id}">Return</button>` : '';
+    const edt = canEdit(b) ? `<button class="sm" data-act="editbooking" data-id="${b.id}">✎ Edit</button>` : '';
     return `<div class="card row"><div class="sp"><b>${b.qty}× ${esc(it.name)}</b> ${bookingStatus(b)}${b.status === 'out' && b.returned ? ` <span class="tag amb">${left} still out</span>` : ''}
-      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>${members(b)}${partners(b)}${checkSummary(b)}</div>${btns}</div>`;
+      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>${members(b)}${partners(b)}${checkSummary(b)}</div>${edt}${btns}</div>`;
   }
   function bookings() {
     const t = todayStr();
@@ -243,7 +260,7 @@
     as.type = as.atype || as.type;
     if (e.target.name === 'atype') { as.eventId = as.epId = as.patrolId = ''; }
     if (e.target.name === 'eventId') as.epId = '';
-    $('#as-box').innerHTML = assignHtml();
+    $('#as-box').innerHTML = assignHtml(); linkDates($('#as-box'));
     const ev = (S.events || []).find(x => x.id === as.eventId);
     const co = $('#dlg [name=co]');
       if (e.target.name === 'eventId' && ev && ev.start) {
@@ -259,26 +276,34 @@
     co.addEventListener('change', () => {
       const t = todayStr();
       if (co.checked) { st.value = t; st.readOnly = true; st.tabIndex = -1; st.style.pointerEvents = 'none'; st.style.background = '#eef1ef'; st.title = 'Locked to today because it is being checked out now'; en.min = t; if (en.value < t) en.value = t; }
-      else { st.readOnly = false; st.tabIndex = 0; st.style.pointerEvents = ''; st.style.background = ''; st.title = ''; en.min = ''; }
+      else { st.readOnly = false; st.tabIndex = 0; st.style.pointerEvents = ''; st.style.background = ''; st.title = ''; en.min = st.value || ''; }
       st.dispatchEvent(new Event('input', { bubbles: true })); st.dispatchEvent(new Event('change', { bubbles: true }));
     });
   }
-  function bookingForm(pre) {
+  // Admins can edit any booking; everyone else only the ones they made.
+  const canEdit = b => (b.status === 'booked' || b.status === 'out') && me && (me.role === 'admin' || (me.role === 'leader' && !!b.createdBy && b.createdBy === me.name));
+  function bookingForm(pre, edit) {
     pre = pre || {};
-    as = { type: pre.assign ? pre.assign.type : 'patrol', patrolId: (pre.assign || {}).patrolId, eventId: (pre.assign || {}).eventId, epId: (pre.assign || {}).epId };
+    const out = !!edit && edit.status === 'out'; // already collected: only the return date and purpose can change
+    as = { type: pre.assign ? pre.assign.type : (edit ? 'other' : 'patrol'), patrolId: (pre.assign || {}).patrolId, eventId: (pre.assign || {}).eventId, epId: (pre.assign || {}).epId, borrower: edit && !pre.assign ? edit.borrower : undefined };
     const t = todayStr();
     if (!S.items.length) return toast('Add an item first.');
-    dialog(`<h2>New booking</h2><form>
-      <label>Item</label><select name="itemId" id="bk-item">${S.items.map(i => `<option value="${i.id}" ${pre.itemId === i.id ? 'selected' : ''}>${esc(i.name)}${i.code ? ' [' + esc(i.code) + ']' : ''}</option>`).join('')}</select>
-      <div class="two"><div><label>From</label><input type="date" name="start" id="bk-start" value="${pre.start || t}" required></div>
+    dialog(`<h2>${edit ? 'Edit booking' : 'New booking'}</h2>${out ? '<p class="small muted" style="margin-top:0">This is already checked out, so only the return date and purpose can change.</p>' : ''}${edit && edit.bundleGroup ? '<p class="small muted" style="margin-top:0">🔗 Bundled items change together.</p>' : ''}<form>
+      <label>Item</label><select name="itemId" id="bk-item" ${edit ? 'disabled' : ''}>${S.items.map(i => `<option value="${i.id}" ${pre.itemId === i.id ? 'selected' : ''}>${esc(i.name)}${i.code ? ' [' + esc(i.code) + ']' : ''}</option>`).join('')}</select>
+      <div class="two"><div><label>From</label><input type="date" name="start" id="bk-start" value="${pre.start || t}" ${out ? 'disabled' : ''} required></div>
       <div><label>Until (returned by)</label><input type="date" name="end" id="bk-end" value="${pre.end || pre.start || t}" required></div></div>
-      <label>Quantity</label><input type="number" name="qty" id="bk-qty" min="1" value="1" style="max-width:140px">
-      <div id="as-box">${assignHtml()}</div>
-      <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
-      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
+      <label>Quantity</label><input type="number" name="qty" id="bk-qty" min="1" value="${edit ? edit.qty : 1}" ${out ? 'disabled' : ''} style="max-width:140px">
+      <div id="as-box" ${out ? 'hidden' : ''}>${assignHtml()}</div>
+      <label>Purpose (optional)</label><input name="purpose" value="${esc(edit ? edit.purpose : '')}" placeholder="e.g. Summer camp">
+      ${edit ? '' : `<label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>`}
       <div id="bk-av" class="small" style="margin-top:.5rem"></div><div class="err"></div>
-      <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book it</button></div></form>`,
+      <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">${edit ? 'Save changes' : 'Book it'}</button></div></form>`,
       async d => {
+        if (edit) {
+          const a = out ? { ok: true, assign: edit.assign } : await resolveAssign(d); if (!a.ok) return a;
+          const r = await call('editBooking', edit.id, { start: d.start, end: d.end, qty: d.qty, borrower: d.borrower, assign: a.assign, purpose: d.purpose });
+          if (r.ok) toast('Booking updated'); return r;
+        }
         const a = await resolveAssign(d); if (!a.ok) return a;
         const r = await call('createBooking', Object.assign({}, d, { assign: a.assign, checkOut: d.co === 'on' })); if (r.ok) toast((d.co === 'on' ? 'Booked and checked out' : 'Booked') + (r.bookings && r.bookings.length > 1 ? ` – ${r.bookings.length} bundled items` : '')); return r;
       });
@@ -286,10 +311,10 @@
     const upd = () => {
       const it = item($('#bk-item').value), s = $('#bk-start').value, e = $('#bk-end').value;
       if (!it || !s || !e || e < s) { $('#bk-av').textContent = ''; return; }
-      const group = [it].concat(L.bundleMembers(S, it)), t = todayStr();
-      const avs = group.map(x => Math.max(0, L.available(x, S.bookings, s, e, t))), av = Math.min(...avs);
-      $('#bk-av').innerHTML = group.length === 1 ? `<span class="tag ${av ? 'grn' : 'red'}">${av} of ${it.total} available</span> for those dates`
-        : `<div>${group.map((x, i) => `<span class="tag ${avs[i] ? 'grn' : 'red'}">${esc(x.name)}: ${avs[i]} free</span>`).join(' ')}</div><div style="margin-top:.3rem">🔗 <b>${esc(it.bundle)}</b> bundle – ${group.slice(1).map(x => esc(x.name)).join(', ')} will be booked too, in the same number. You can book up to <b>${av}</b>.</div>`;
+      const excl = {}; if (edit) S.bookings.filter(x => edit.bundleGroup ? x.bundleGroup === edit.bundleGroup : x.id === edit.id).forEach(x => { excl[x.itemId] = x.id; });
+      const mb = L.maxBookable(S, it, s, e, todayStr(), excl), av = mb.max, parts = mb.parts;
+      $('#bk-av').innerHTML = parts.length === 1 ? `<span class="tag ${av ? 'grn' : 'red'}">${av} of ${it.total} available</span> for those dates`
+        : `<div>${parts.map(x => `<span class="tag ${x.can ? 'grn' : 'red'}">${esc(x.item.name)}: ${x.free} free</span>`).join(' ')}</div><div style="margin-top:.3rem">🔗 This also books ${parts.slice(1).map(x => `<b>${x.per}× ${esc(x.item.name)}</b>`).join(', ')} for each ${esc(it.name)}. You can book up to <b>${av}</b>.</div>`;
       $('#bk-qty').max = av || 1;
     };
     ['bk-item', 'bk-start', 'bk-end'].forEach(id => $('#' + id).oninput = upd);
@@ -308,7 +333,7 @@
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
       <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
       <h3>Items</h3><input id="mb-q" type="search" placeholder="Filter items…" style="margin-bottom:.4rem">
-      <div id="mb-items" style="max-height:38vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row mbrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code + ' ' + i.category).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''}${i.bundle ? ` <span class="tag blu" title="Booked together with the other items in this bundle">🔗 ${esc(i.bundle)}</span>` : ''} <span class="small" data-av="${i.id}"></span></div><input type="number" name="q_${i.id}" min="0" value="0" style="width:80px"></div>`).join('')}</div>
+      <div id="mb-items" style="max-height:38vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row mbrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code + ' ' + i.category).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''}${alsoTag(i)} <span class="small" data-av="${i.id}"></span></div><input type="number" name="q_${i.id}" min="0" value="0" style="width:80px"></div>`).join('')}</div>
       <div id="mb-sum" class="small muted" style="margin-top:.4rem"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book everything</button></div></form>`,
       async d => {
@@ -322,8 +347,8 @@
     const upd = () => {
       const s0 = $('#bk-start').value, e0 = $('#bk-end').value, ok = s0 && e0 && e0 >= s0;
       let n = 0, u = 0;
-      const free = {}; // a bundle can only be booked as far as its scarcest member allows
-      if (ok) for (const it of S.items) { const g = [it].concat(L.bundleMembers(S, it)); free[it.id] = Math.min(...g.map(x => Math.max(0, L.available(x, S.bookings, s0, e0, todayStr())))); }
+      const free = {}; // an item can only be booked as far as the things it brings along allow
+      if (ok) for (const it of S.items) free[it.id] = L.maxBookable(S, it, s0, e0, todayStr()).max;
       for (const it of S.items) {
         const span = $(`#dlg [data-av="${it.id}"]`), inp = $(`#dlg [name="q_${it.id}"]`); if (!span) continue;
         if (ok) { const av = free[it.id]; span.className = 'small tag ' + (av ? 'grn' : 'red'); span.textContent = `${av} of ${it.total} free`; inp.max = av; if (parseInt(inp.value, 10) > av) inp.value = av; }
@@ -332,8 +357,6 @@
       $('#mb-sum').textContent = n ? `${n} item type${n === 1 ? '' : 's'}, ${u} unit${u === 1 ? '' : 's'} selected` : 'Nothing selected yet.';
     };
     $('#dlg form').addEventListener('input', e => {
-      const m = /^q_(.+)$/.exec(e.target.name || ''); // bundled items move together
-      if (m) { const it = item(m[1]); if (it) L.bundleMembers(S, it).forEach(x => { const o = $(`#dlg [name="q_${x.id}"]`); if (o) o.value = e.target.value; }); }
       if (e.target.id === 'mb-q') { const q = e.target.value.toLowerCase(); document.querySelectorAll('#dlg .mbrow').forEach(r => r.style.display = r.dataset.n.includes(q) ? '' : 'none'); return; } upd(); });
     $('#dlg form').addEventListener('change', () => setTimeout(upd, 0));
     upd();
@@ -464,11 +487,22 @@
     return `<div class="row"><h2 class="sp">Items</h2><button class="pri" data-act="additem">+ Add item</button></div>
     <input id="q" placeholder="Search name, code, category, location…" value="${esc(q)}" style="margin-bottom:.5rem">
     ${xs.map(i => { const s = L.stock(i, S.bookings, t), p = n => (n / i.total * 100).toFixed(1) + '%';
-      return `<div class="card row" data-act="item" data-id="${i.id}" style="cursor:pointer"><div class="sp"><b>${esc(i.name)}</b> ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}${i.checklistRequired ? ' <span class="tag amb">✔ checklist required</span>' : ''}${i.bundle ? ` <span class="tag blu">🔗 ${esc(i.bundle)}</span>` : ''}${i.category ? ` <span class="muted small">${esc(i.category)}</span>` : ''}
+      return `<div class="card row" data-act="item" data-id="${i.id}" style="cursor:pointer"><div class="sp"><b>${esc(i.name)}</b> ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}${i.checklistRequired ? ' <span class="tag amb">✔ checklist required</span>' : ''}${alsoTag(i)}${i.category ? ` <span class="muted small">${esc(i.category)}</span>` : ''}
         <div class="small muted">${s.inStore} in store · ${s.out} out · ${s.oos} need repair · ${s.reserved} reserved${i.location ? ' · 📍 ' + esc(i.location) : ''}</div></div>
         <div style="width:160px"><div class="bar"><i class="b-in" style="width:${p(s.inStore)}"></i><i class="b-out" style="width:${p(s.out)}"></i><i class="b-bad" style="width:${p(s.oos)}"></i></div><div class="small muted" style="text-align:right">of ${i.total}</div></div></div>`; }).join('') || '<p class="muted">No items.</p>'}
     <div class="small muted"><span class="tag grn">green</span> in store · <span class="tag blu">blue</span> out · <span class="tag red">red</span> needs repair</div>`;
   }
+  function needRow(selfId, n) {
+    const others = S.items.filter(x => x.id !== selfId).sort((a, b) => a.name.localeCompare(b.name));
+    const back = n && selfId && (item(n.itemId).needs || []).some(x => x.itemId === selfId && (x.per || 1) === 1);
+    return `<div class="needrow" style="display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin:.3rem 0"><select class="n-item" style="flex:1;min-width:9rem"><option value="">Choose an item…</option>${others.map(x => `<option value="${x.id}" ${n && n.itemId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <span class="small muted">×</span><input type="number" class="n-per" min="1" max="50" value="${n ? n.per || 1 : 1}" style="width:64px" title="How many are added for each one of this item"><span class="small muted">each</span>
+      <label style="display:flex;gap:.3rem;align-items:center;margin:0;color:inherit;font-size:.85rem" title="Also make the other item bring this one along (e.g. sleeping bag and liner)"><input type="checkbox" class="n-both" ${back ? 'checked' : ''}> both ways</label>
+      <button type="button" class="sm n-del" title="Remove">✕</button></div>`;
+  }
+  const needRows = i => (i.needs || []).filter(n => item(n.itemId)).map(n => needRow(i.id, n)).join('');
+  // read-only: which other items bring this one along
+  const usedBy = i => { const by = S.items.filter(x => (x.needs || []).some(n => n.itemId === i.id)); return by.length ? `<div class="small muted">🔗 Added automatically when booking: ${by.map(x => esc(x.name)).join(', ')}.</div>` : ''; };
   function itemForm(id) {
     const i = id ? item(id) : {};
     dialog(`<h2>${id ? 'Edit item' : 'Add item'}</h2><form>
@@ -479,12 +513,21 @@
       <div><label>Stored at</label><input name="location" value="${esc(i.location)}" placeholder="Shelf / cupboard"></div></div>
       <label>Warn me when fewer than this many are in store (optional)</label><input type="number" name="minLevel" min="0" value="${i.minLevel || 0}">
       <label>Return checklist (one check per line, shown when returned)</label><textarea name="checklist" rows="3" placeholder="All pegs present&#10;No tears or holes&#10;Clean and dry">${esc(i.checklist)}</textarea>
-      <label>Must be booked together with… (bundle name, optional)</label><input name="bundle" list="bundles" value="${esc(i.bundle)}" placeholder="e.g. Sleeping kit"><datalist id="bundles">${[...new Set(S.items.map(i => i.bundle).filter(Boolean))].map(b => `<option value="${esc(b)}">`).join('')}</datalist>
-      <div class="small muted">Items with the same bundle name are always booked together, in equal numbers – e.g. give "Sleeping bag" and "Sleeping bag liner" the bundle "Sleeping kit".</div>
+      <label>Also book with this item (optional)</label>
+      <div class="small muted" style="margin:-.2rem 0 .4rem">Anything listed here is added automatically whenever this item is booked. Example: on a <b>Stove</b>, add <b>Gas bottle</b>; on a <b>Lantern</b>, add the same <b>Gas bottle</b>. Gas bottles can still be booked on their own, and one bottle type can be listed on as many items as you like.</div>
+      <div id="needs">${needRows(i)}</div><button type="button" class="sm" id="addneed">+ Add another item</button>
+      ${id ? usedBy(i) : ''}
       <label>Checklist on return</label><select name="checklistMode"><option value="optional" ${i.checklistRequired ? '' : 'selected'}>Optional – shown as a reminder</option><option value="compulsory" ${i.checklistRequired ? 'selected' : ''}>Compulsory – every line must be marked pass or fail before a return can be confirmed</option></select>
       <label>Notes</label><textarea name="notes" rows="2">${esc(i.notes)}</textarea>
       <div class="err"></div><div class="row">${id ? '<button type="button" class="dng" id="delitem">Delete</button>' : ''}<span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`,
-      async d => { d.id = id; const r = await call('saveItem', d); if (r.ok) toast('Saved'); return r; });
+      async (d, f) => {
+        d.id = id;
+        d.needs = [...f.querySelectorAll('.needrow')].filter(r => r.querySelector('.n-item').value).map(r => ({ itemId: r.querySelector('.n-item').value, per: r.querySelector('.n-per').value, both: r.querySelector('.n-both').checked }));
+        const r = await call('saveItem', d); if (r.ok) toast('Saved'); return r;
+      });
+    const addNeed = () => { const h = document.createElement('div'); h.innerHTML = needRow(id, null); $('#needs').appendChild(h.firstElementChild); };
+    $('#addneed').onclick = addNeed;
+    $('#needs').addEventListener('click', e => { if (e.target.matches('.n-del')) e.target.closest('.needrow').remove(); });
     const del = $('#delitem');
     if (del) del.onclick = async () => { if (!confirm('Delete this item and its booking history?')) return; const r = await call('deleteItem', id); if (r.ok) closeDlg(); else $('#dlg .err').textContent = r.error; };
   }
@@ -560,6 +603,8 @@
     const add = (d) => L.saveItem(s, d, t).item;
     const tent = add({ name: 'Patrol tent', code: 'TNT', total: 8, category: 'Camping', location: 'Container 1', minLevel: 2, checklistMode: 'compulsory', checklist: 'All pegs present\nNo tears or holes\nDry before packing\nPoles complete' });
     const stove = add({ name: 'Trangia stove', code: 'STV', total: 10, category: 'Cooking', location: 'Kitchen cupboard', checklist: 'Burner clean\nAll parts present' });
+    const gas = add({ name: 'Gas bottle', total: 14, category: 'Cooking', location: 'Kitchen cupboard' });
+    stove.needs = [{ itemId: gas.id, per: 1 }]; // booking a stove books a gas bottle with it
     const gaz = add({ name: 'Gazebo', total: 2, category: 'Events', location: 'Shed' });
     const fak = add({ name: 'First aid kit', code: 'FAK', total: 4, category: 'Safety', location: 'Hall cupboard', minLevel: 2 });
     const ruck = add({ name: 'Rucksack 60L', total: 12, category: 'Hiking', location: 'Container 2' });
@@ -624,7 +669,7 @@
       dialog(`<h2>Move return date – ${esc(ev.name)}</h2>
         <p class="small muted" style="margin-top:0">Changes the return date of everything still booked or out for this event, including its patrols.${ev.end ? ` It's currently <b>${fd(ev.end)}</b>.` : ''}</p>
         ${bs.length ? `<div class="card small">${bs.map(b => `<div>${b.qty - (b.returned || 0) || b.qty}× ${esc((item(b.itemId) || {}).name)} – ${esc(b.borrower)} <span class="muted">${fd(b.start)} → ${fd(b.end)}${b.status === 'out' ? ' · out' : ''}</span></div>`).join('')}</div>` : '<p class="muted small">Nothing is booked or out for this event yet – only the event\'s own date will change.</p>'}
-        <form><label>New return date</label><input type="date" name="end" value="${esc(ev.end || '')}" required>
+        <form><label>New return date</label><input type="date" name="end" value="${esc(ev.end || '')}" ${ev.start ? `min="${esc(ev.start)}"` : ''} required>
         <div class="small muted">Making it later is checked against other bookings – if there isn't enough stock for an item, nothing is changed and you're told which one.</div><div class="err"></div>
         <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Move return date</button></div></form>`,
         async d => { const r = await call('moveEventReturn', e.id, d.end); if (r.ok) toast(`Return date moved${r.count ? ` for ${r.count} booking${r.count === 1 ? '' : 's'}` : ''}`); return r; });
@@ -640,6 +685,7 @@
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
     addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),
     checkout: async e => { const r = await call('checkOut', e.id); if (r.ok) { closeDlg(); toast('Checked out'); } else toast(r.error); },
+    editbooking: e => { const b = S.bookings.find(x => x.id === e.id); if (b) bookingForm(Object.assign({}, b), b); },
     cancel: async e => { if (!confirm('Cancel this booking?')) return; const r = await call('cancelBooking', e.id); if (r.ok) closeDlg(); else toast(r.error); },
     return: e => returnForm(e.id),
     additem: () => itemForm(), edititem: e => itemForm(e.id), item: e => itemDetail(e.id),

@@ -227,12 +227,13 @@ t('compulsory checklist must be fully ticked to return', () => {
   const b4 = mk2(it, 1); r = L.returnMany(s, [{ id: b4.id, qty: 1 }], T); assert(!r.ok && /Tent/.test(r.error) && b4.status === 'out');
   assert(L.returnMany(s, [{ id: b4.id, qty: 1, checks: [true, true] }], T).ok);
 });
-t('bundled items must be booked together, in equal numbers', () => {
+t('old-style bundles become two-way "also book" links; booking brings companions, in equal numbers', () => {
   const s = L.newState();
   const bag = L.saveItem(s, { name: 'Sleeping bag', total: 10, bundle: 'Sleeping kit' }, T).item;
   const liner = L.saveItem(s, { name: 'Sleeping bag liner', total: 6, bundle: ' sleeping  KIT ' }, T).item;
   const mug = L.saveItem(s, { name: 'Mug', total: 10 }, T).item;
-  assert.deepStrictEqual(L.bundleMembers(s, bag).map(i => i.name), ['Sleeping bag liner']);
+  assert.deepStrictEqual(L.needsOf(s, bag).map(n => n.item.name), ['Sleeping bag liner']);
+  assert.deepStrictEqual(L.needsOf(s, liner).map(n => n.item.name), ['Sleeping bag']); assert(!('bundle' in bag));
   const base = { start: '2026-12-10', end: '2026-12-12', borrower: 'Cubs' };
   // booking just the bag books the liner too
   let r = L.createBooking(s, Object.assign({ itemId: bag.id, qty: 4 }, base), T);
@@ -244,7 +245,7 @@ t('bundled items must be booked together, in equal numbers', () => {
   assert(!r.ok && /liner/.test(r.error)); assert.strictEqual(s.bookings.length, 2);
   // mass booking: unequal numbers are refused, equal ones accepted, missing companion added, others unaffected
   r = L.createBookings(s, Object.assign({ lines: [{ itemId: bag.id, qty: 2 }, { itemId: liner.id, qty: 1 }] }, base), T);
-  assert(!r.ok && /equal numbers/.test(r.error));
+  assert(!r.ok && /needs 2× Sleeping bag liner/.test(r.error));
   r = L.createBookings(s, Object.assign({ lines: [{ itemId: liner.id, qty: 2 }, { itemId: mug.id, qty: 5 }] }, base), T);
   assert(r.ok && r.count === 3); assert(s.bookings.filter(b => b.borrower === 'Cubs' && b.itemId === bag.id).length === 2);
   assert(!r.bookings.find(b => b.itemId === mug.id).bundleGroup);
@@ -262,6 +263,40 @@ t('bundled items must be booked together, in equal numbers', () => {
   // checking out right away books and hands over the whole bundle
   const co = L.createBooking(s, { itemId: bag.id, qty: 1, start: T, end: T, borrower: 'Z', checkOut: true }, T);
   assert(co.ok && co.bookings.every(b => b.status === 'out'));
+});
+t('also-book links are one-way unless both ways; ratios, multiple links, edits and deleting', () => {
+  const s = L.newState();
+  const bottle = L.saveItem(s, { name: 'Gas bottle', total: 6 }, T).item;
+  const stove = L.saveItem(s, { name: 'Stove', total: 4, needs: [{ itemId: bottle.id, per: 1 }] }, T).item;
+  const lamp = L.saveItem(s, { name: 'Lantern', total: 4, needs: [{ itemId: bottle.id, per: 2 }] }, T).item;
+  const base = { start: '2026-12-10', end: '2026-12-12', borrower: 'Cubs' };
+  assert.deepStrictEqual(L.needsOf(s, bottle), []); // booking a bottle never drags a stove in
+  let r = L.createBooking(s, Object.assign({ itemId: bottle.id, qty: 2 }, base), T);
+  assert(r.ok && r.bookings === undefined);
+  // one bottle can serve several items: each is its own "also book" link
+  r = L.createBooking(s, Object.assign({ itemId: lamp.id, qty: 2 }, base), T); // 2 lanterns × 2 bottles
+  assert(r.ok && r.bookings.length === 2 && r.bookings.find(b => b.itemId === bottle.id).qty === 4);
+  // only 6 - 2 - 4 = 0 bottles left, so a stove can't be booked and nothing changes
+  const n = s.bookings.length; r = L.createBooking(s, Object.assign({ itemId: stove.id, qty: 1 }, base), T);
+  assert(!r.ok && /Gas bottle/.test(r.error) && s.bookings.length === n);
+  assert.strictEqual(L.maxBookable(s, stove, base.start, base.end, T).max, 0);
+  assert.strictEqual(L.maxBookable(s, lamp, '2026-12-20', '2026-12-21', T).max, 3);
+  // editing the lantern quantity moves its bottles in step (ratio 2)
+  const lb = s.bookings.find(b => b.itemId === lamp.id), gid = lb.bundleGroup;
+  assert(L.editBooking(s, lb.id, { start: base.start, end: base.end, qty: 1, borrower: 'Cubs' }, T).ok);
+  assert.strictEqual(s.bookings.filter(b => b.bundleGroup === gid).map(b => b.qty).sort().join(), '1,2');
+  const I = it => s.items.find(i => i.id === it.id); // editBooking swaps in a fresh copy of the state
+  // a link can't point at itself; a both-ways link adds the reverse, switching it off removes it
+  L.saveItem(s, { id: stove.id, name: 'Stove', total: 4, needs: [{ itemId: stove.id, per: 1 }, { itemId: bottle.id, per: 1, both: true }] }, T);
+  assert.strictEqual(I(stove).needs.length, 1); assert.deepStrictEqual(I(bottle).needs, [{ itemId: stove.id, per: 1 }]);
+  L.saveItem(s, { id: stove.id, name: 'Stove', total: 4, needs: [{ itemId: bottle.id, per: 1 }] }, T);
+  assert.strictEqual(I(bottle).needs.length, 0);
+  // circular links that keep growing are refused; deleting an item cleans up links
+  L.saveItem(s, { id: bottle.id, name: 'Gas bottle', total: 6, needs: [{ itemId: stove.id, per: 2 }] }, T);
+  assert(!L.createBooking(s, Object.assign({ itemId: stove.id, qty: 1 }, base, { start: '2027-01-01', end: '2027-01-02' }), T).ok);
+  assert(L.deleteItem(s, lamp.id, T).ok === false); // still has bookings
+  L.cancelBooking(s, s.bookings.find(b => b.itemId === lamp.id).id, T);
+  assert(L.deleteItem(s, stove.id, T).ok); assert(!(I(bottle).needs || []).length);
 });
 t('checklist lines are pass/fail; a fail must be flagged for maintenance', () => {
   const s = L.newState();
@@ -288,5 +323,30 @@ t('checklist lines are pass/fail; a fail must be flagged for maintenance', () =>
   // mass return follows the same rules
   b = out(it); assert(!L.returnMany(s, [{ id: b.id, qty: 1, checks: ['pass', 'fail', 'pass'] }], T).ok);
   assert(L.returnMany(s, [{ id: b.id, qty: 1, checks: ['pass', 'fail', 'pass'], damaged: [{ qty: 1 }] }], T).ok);
+});
+t('editing bookings: owner or admin only; out bookings only move the return date', () => {
+  const { s, tents } = mk();
+  const g = id => s.bookings.find(x => x.id === id);
+  s.actor = 'Sam'; s.actorRole = 'leader';
+  const b = L.createBooking(s, { itemId: tents.id, qty: 3, start: '2026-12-10', end: '2026-12-12', borrower: 'Beavers' }, T).booking;
+  const c = L.createBooking(s, { itemId: tents.id, qty: 2, start: '2026-12-10', end: '2026-12-12', borrower: 'Cubs' }, T).booking;
+  // owner can change dates/qty, but not beyond what is free (their own 3 don't count against them)
+  assert(L.editBooking(s, b.id, { start: '2026-12-11', end: '2026-12-13', qty: 3, borrower: 'Beavers', purpose: 'Camp' }, T).ok);
+  assert.strictEqual(g(b.id).purpose, 'Camp'); assert.strictEqual(g(b.id).start, '2026-12-11');
+  assert(!L.editBooking(s, b.id, { start: '2026-12-11', end: '2026-12-13', qty: 4, borrower: 'Beavers' }, T).ok);
+  assert.strictEqual(g(b.id).qty, 3); // failed edit changes nothing
+  assert(!L.editBooking(s, b.id, { start: '2026-12-14', end: '2026-12-13', qty: 3, borrower: 'Beavers' }, T).ok);
+  // someone else can't, an admin can
+  s.actor = 'Alex'; s.actorRole = 'leader';
+  assert(!L.editBooking(s, b.id, { start: g(b.id).start, end: g(b.id).end, qty: 1, borrower: 'x' }, T).ok);
+  s.actorRole = 'admin';
+  assert(L.editBooking(s, b.id, { start: g(b.id).start, end: g(b.id).end, qty: 1, borrower: 'Beavers' }, T).ok);
+  assert.strictEqual(g(b.id).qty, 1);
+  // once out: only end date and purpose
+  const d = L.createBooking(s, { itemId: tents.id, qty: 1, start: T, end: T, borrower: 'Troop' }, T).booking;
+  assert(L.checkOut(s, d.id, T).ok);
+  assert(L.editBooking(s, d.id, { start: '2030-01-01', end: '2026-12-08', qty: 4, borrower: 'Hacker', purpose: 'Longer' }, T).ok);
+  assert.strictEqual(g(d.id).end, '2026-12-08'); assert.strictEqual(g(d.id).start, T); assert.strictEqual(g(d.id).qty, 1); assert.strictEqual(g(d.id).borrower, 'Troop');
+  assert(!L.editBooking(s, 'nope', {}, T).ok);
 });
 console.log(n + ' tests passed');
