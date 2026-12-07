@@ -127,3 +127,8 @@ On an item with return states, **Ready to go straight back out** lists the state
 **🔄 Change state** (leaders and admins) moves units between states without checking anything out, e.g. 4 Empty → Full after a refill. It is logged in the item history.
 
 Bookings that bring other items along (BBQ → gas bottle) ask for the companion's condition at check-out, and a mass booking adds up what each line needs (BBQ ×2 + Lantern ×3 = 2 + 6 bottles).
+
+## Low stock with states, and overdue reminders
+
+- **Low stock:** for an item with states, the "warn me when fewer than this many" level counts only units that are ready to go straight out. Three Full bottles and ten Empty still triggers the alert if your minimum is four.
+- **Overdue reminders:** under Settings → Email summary, "Also email when something is overdue" sends the summary recipients a note as soon as a return is late, then repeats every N days (default 2) until it's back. It runs on the daily schedule regardless of the summary's frequency and needs the same Resend setup. Reminders go to the summary addresses, not to the borrower, since borrowers are patrols or events rather than people with email addresses.

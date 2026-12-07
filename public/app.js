@@ -601,7 +601,7 @@
       <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem"><input type="checkbox" name="tracked" ${i.tracked ? 'checked' : ''}> <b>Track each one individually</b> <span class="muted small">(numbered #1, #2… each with its own QR code – e.g. bell tents)</span></label>
       <div class="two"><div><label>Category</label><input name="category" value="${esc(i.category)}" placeholder="Camping, Cooking…"></div>
       <div><label>Stored at</label><input name="location" value="${esc(i.location)}" placeholder="Shelf / cupboard"></div></div>
-      <label>Warn me when fewer than this many are in store (optional)</label><input type="number" name="minLevel" min="0" value="${i.minLevel || 0}">
+      <label>Warn me when fewer than this many are in store (optional; for items with states, only ones ready to go out count)</label><input type="number" name="minLevel" min="0" value="${i.minLevel || 0}">
       <label>Return checklist (one check per line, shown when returned)</label><textarea name="checklist" rows="3" placeholder="All pegs present&#10;No tears or holes&#10;Clean and dry">${esc(i.checklist)}</textarea>
       <label>Also book with this item (optional)</label>
       <div class="small muted" style="margin:-.2rem 0 .4rem">Anything listed here is added automatically whenever this item is booked. Example: on a <b>Stove</b>, add <b>Gas bottle</b>; on a <b>Lantern</b>, add the same <b>Gas bottle</b>. Gas bottles can still be booked on their own, and one bottle type can be listed on as many items as you like.</div>
@@ -807,6 +807,9 @@
       <div class="two"><div><label>How often</label><select id="dg-freq">${[['daily', 'Every day'], ['weekdays', 'Weekdays only'], ['weekly', 'Mondays only']].map(([v, n]) => `<option value="${v}" ${c.freq === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
       <div><label>"Coming up" window (days)</label><input type="number" id="dg-soon" min="1" max="60" value="${c.soon}"></div></div>
       <label>Time zone (sent around 6–7am)</label><input id="dg-tz" value="${esc(c.tz)}" list="tzs"><datalist id="tzs">${['Australia/Sydney', 'Australia/Melbourne', 'Australia/Brisbane', 'Australia/Adelaide', 'Australia/Perth', 'Australia/Hobart', 'Australia/Darwin'].map(z => `<option value="${z}">`).join('')}</datalist>
+      <label style="display:flex;gap:.5rem;align-items:center;color:inherit"><input type="checkbox" id="dg-od" ${c.overdue !== false ? 'checked' : ''}> <b>Also email when something is overdue</b></label>
+      <div class="small muted">Sent to the same addresses as soon as a return is late, then repeated until it's back. Not limited to the schedule above.</div>
+      <label>Repeat the reminder every (days)</label><input type="number" id="dg-every" min="1" max="14" value="${c.every || 2}">
       <div class="err" id="dg-err"></div>
       <div class="row" style="margin-top:.6rem"><button class="pri" data-act="digestsave">Save</button><button data-act="digesttest" ${digData.emailReady ? '' : 'disabled'}>Send a test now</button></div></div>`;
   }
@@ -921,7 +924,7 @@
     printpack: e => printPacking(e.id),
     copypack: async e => { const ev = S.events.find(x => x.id === e.id), rows = packingRows(ev); const t = `${ev.name} – packing list\n` + rows.map(r => `[ ] ${r.qty}× ${r.item} – ${r.who} (back ${r.end})`).join('\n'); try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (x) { toast('Could not copy'); } },
     digestsave: async () => {
-      const r = await api('/api/admin', { action: 'digestSave', enabled: $('#dg-on').checked, to: $('#dg-to').value, freq: $('#dg-freq').value, soon: $('#dg-soon').value, tz: $('#dg-tz').value });
+      const r = await api('/api/admin', { action: 'digestSave', enabled: $('#dg-on').checked, to: $('#dg-to').value, freq: $('#dg-freq').value, soon: $('#dg-soon').value, tz: $('#dg-tz').value, overdue: $('#dg-od').checked, every: $('#dg-every').value });
       if (r.ok) { toast('Saved'); loadAdmin(); } else $('#dg-err').textContent = r.error;
     },
     digesttest: async () => {
