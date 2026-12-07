@@ -117,5 +117,11 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   assert((await admin('/api/admin', { action: 'digestSave', enabled: true, to: 'A@b.co, c@d.org', freq: 'weekly', soon: 99, tz: 'Australia/Perth' })).ok);
   r = await admin('/api/admin', { action: 'digestGet' }); assert.deepStrictEqual(r.cfg.to, ['a@b.co', 'c@d.org']); assert(r.cfg.soon === 60 && r.cfg.freq === 'weekly'); ok('digest: saved and normalised');
   r = await admin('/api/admin', { action: 'digestTest' }); assert(!r.ok && /not set up/.test(r.error)); ok('digest: test says email is not set up');
+  // individually tracked units (QR codes)
+  r = await admin('/api/op', { op: 'saveItem', args: [{ name: 'Bell tent', total: 3, tracked: 'on' }], today }); assert(r.ok); const bellId = r.state.items.find(i => i.name === 'Bell tent').id;
+  r = await admin('/api/op', { op: 'reportUnitIssue', args: [bellId, 2, 'Zip broken'], today }); assert(r.ok && r.state.items.find(i => i.id === bellId).issues[0].unit === 2); ok('unit: problem reported for one tent');
+  r = await admin('/api/op', { op: 'createBooking', args: [{ itemId: bellId, qty: 1, start: today, end: today, borrower: 'Owls' }], today }); const bellB = r.booking.id;
+  r = await admin('/api/op', { op: 'scanCheckOut', args: [bellB, 2], today }); assert(!r.ok && /out of service/.test(r.error)); ok('unit: broken tent cannot be checked out');
+  r = await admin('/api/op', { op: 'scanCheckOut', args: [bellB, 3], today }); assert(r.ok && r.state.bookings.find(b => b.id === bellB).units[0] === 3); ok('unit: scan checks out and tags the tent');
   console.log(n + ' checks passed');
 })().catch(e => { console.error('FAIL', e); process.exit(1); });

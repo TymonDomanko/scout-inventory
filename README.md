@@ -100,3 +100,12 @@ Patrols & Events → **📋 Packing list** on an event shows everything booked o
 
 ## If it won't start
 The app now says why, instead of showing a plain sign-in: *the database is not connected* (the D1 binding in `wrangler.toml` must be named `DB`) or *no tables yet* (run `npm run deploy` / the migrations).
+
+## QR codes and numbered units (e.g. 10 bell tents)
+Tick **Track each one individually** on an item (item form). It stays one item – "Bell tent, 10 owned" – but each one is numbered **#1 … #10** with its own page and QR code.
+- **Print labels:** open the item → **🏷 QR labels** → **Print** (or **Items → 🏷 QR labels** for everything). Stick each label on its tent. Items that aren't numbered get one QR code for the whole item.
+- **Scan on a phone:** it opens that tent's page (you must be signed in; if not, sign in and it opens straight after). The first button is **🔧 Report a problem** – it goes on the maintenance list as "Bell tent #3" and takes just that tent out of service until it's marked fixed.
+- **If it's booked:** the same page offers **Check out for <group>** for any booking of that item that's waiting (or **Add to their checkout** once they've started collecting), and **Return** if that tent is out. A booking for 3 tents is checked out on the first scan; scan the other two to record which ones they took. A tent that's broken or already out with someone else is refused.
+- If it isn't booked, the page offers **+ Book it**.
+- Mass returns and normal returns still work by quantity; scanning is optional extra detail.
+Labels print as a grid; the QR codes are made in the browser (no internet needed) and contain only the web address and the item/number.

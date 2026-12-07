@@ -64,3 +64,5 @@ header h1{display:flex;align-items:center;gap:.6rem;margin:0}header .logo{height
 table.pack{width:100%;border-collapse:collapse}table.pack th,table.pack td{border-bottom:1px solid var(--bd);padding:.35rem .4rem;text-align:left}table.pack td.box{font-size:1.1rem;text-align:center;white-space:nowrap}
 #printarea{display:none}
 @media print{body.printing>*:not(#printarea){display:none!important}body.printing #printarea{display:block;padding:1rem}table.pack td.box{font-size:1.3rem}}
+
+.qrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(40mm,1fr));gap:4mm}.qrl{border:1px dashed #999;padding:3mm;text-align:center;break-inside:avoid;background:#fff}.qrl svg{width:32mm;height:32mm;display:block;margin:0 auto}.qrl .qn{font-weight:700;margin-top:1mm}.qrl .qs{font-size:.7rem;color:#555}

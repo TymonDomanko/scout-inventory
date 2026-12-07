@@ -38,7 +38,7 @@
     if (r.ok) { needsSetup = r.needsSetup; groupName = r.group; me = r.user; }
     if (me) { const st = await api('/api/state'); if (st.ok) { S = st.state; version = st.version; } }
     if (!me && /^#join=/.test(location.hash)) authMode = 'join';
-    render(); notifyUrgent();
+    render(); notifyUrgent(); openFromHash();
   }
   const now = new Date();
   let view = 'dashboard', cal = { y: now.getFullYear(), m: now.getMonth(), item: '' }, bkTab = 'active', q = '';
@@ -472,9 +472,9 @@
     const ev = S.events.find(x => x.id === id); if (!ev) return;
     dialog(`${packingHtml(ev)}<div class="row" style="margin-top:.6rem"><button class="pri" data-act="printpack" data-id="${id}">🖨 Print</button><button data-act="copypack" data-id="${id}">Copy as text</button><span class="sp"></span><button data-close>Close</button></div>`);
   }
-  function printPacking(id) {
-    const ev = S.events.find(x => x.id === id); if (!ev) return;
-    const d = document.createElement('div'); d.id = 'printarea'; d.innerHTML = packingHtml(ev); document.body.appendChild(d);
+  function printPacking(id) { const ev = S.events.find(x => x.id === id); if (ev) printHtml(packingHtml(ev)); }
+  function printHtml(html) {
+    const d = document.createElement('div'); d.id = 'printarea'; d.innerHTML = html; document.body.appendChild(d);
     document.body.classList.add('printing');
     const done = () => { document.body.classList.remove('printing'); d.remove(); window.removeEventListener('afterprint', done); };
     window.addEventListener('afterprint', done); window.print(); setTimeout(() => { if (document.getElementById('printarea')) done(); }, 60000);
@@ -513,7 +513,7 @@
   function items() {
     const t = todayStr(), qq = q.toLowerCase();
     const xs = S.items.filter(i => !qq || (i.name + ' ' + i.code + ' ' + i.category + ' ' + i.location).toLowerCase().includes(qq)).sort((a, b) => a.name.localeCompare(b.name));
-    return `<div class="row"><h2 class="sp">Items</h2><button class="pri" data-act="additem">+ Add item</button></div>
+    return `<div class="row"><h2 class="sp">Items</h2><button data-act="allqr">🏷 QR labels</button><button class="pri" data-act="additem">+ Add item</button></div>
     <input id="q" placeholder="Search name, code, category, location…" value="${esc(q)}" style="margin-bottom:.5rem">
     ${xs.map(i => { const s = L.stock(i, S.bookings, t), p = n => (n / i.total * 100).toFixed(1) + '%';
       return `<div class="card row" data-act="item" data-id="${i.id}" style="cursor:pointer"><div class="sp"><b>${esc(i.name)}</b> ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}${i.checklistRequired ? ' <span class="tag amb">✔ checklist required</span>' : ''}${alsoTag(i)}${i.category ? ` <span class="muted small">${esc(i.category)}</span>` : ''}
@@ -538,6 +538,7 @@
       <label>Name (this is how it's tracked)</label><input name="name" value="${esc(i.name)}" required>
       <div class="two"><div><label>Code (optional)</label><input name="code" value="${esc(i.code)}" placeholder="e.g. TNT-01"></div>
       <div><label>Quantity owned</label><input type="number" name="total" min="1" value="${i.total || 1}"></div></div>
+      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem"><input type="checkbox" name="tracked" ${i.tracked ? 'checked' : ''}> <b>Track each one individually</b> <span class="muted small">(numbered #1, #2… each with its own QR code – e.g. bell tents)</span></label>
       <div class="two"><div><label>Category</label><input name="category" value="${esc(i.category)}" placeholder="Camping, Cooking…"></div>
       <div><label>Stored at</label><input name="location" value="${esc(i.location)}" placeholder="Shelf / cupboard"></div></div>
       <label>Warn me when fewer than this many are in store (optional)</label><input type="number" name="minLevel" min="0" value="${i.minLevel || 0}">
@@ -565,13 +566,64 @@
     const bs = S.bookings.filter(b => b.itemId === id && (b.status === 'out' || b.status === 'booked')).sort((a, b) => a.start.localeCompare(b.start));
     dialog(`<div class="row"><h2 class="sp">${esc(i.name)} ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}</h2><button data-act="edititem" data-id="${id}">Edit</button></div>
       <div class="grid"><div class="stat"><b>${s.total}</b><span>owned</span></div><div class="stat"><b>${s.inStore}</b><span>in store</span></div><div class="stat"><b>${s.out}</b><span>out</span></div><div class="stat"><b>${s.oos}</b><span>need repair</span></div></div>
+      ${unitsBlock(i)}
       <h3>Bookings</h3>${bs.map(bookingCard).join('') || '<p class="muted small">None active.</p>'}
-      <div class="row"><button class="pri" data-act="newbooking" data-item="${id}">+ Book</button><span class="sp"></span></div>
+      <div class="row"><button class="pri" data-act="newbooking" data-item="${id}">+ Book</button><button data-act="qrlabels" data-id="${id}">🏷 QR label${i.tracked ? 's' : ''}</button><span class="sp"></span></div>
       ${maintBlock(i)}<div class="row" style="margin-top:1rem"><span class="sp"></span><button data-close>Close</button></div>`);
   }
+  /* ---------- individually tracked units + QR codes ---------- */
+  function unitsBlock(i) {
+    if (!i.tracked) return '';
+    const rows = []; for (let n = 1; n <= i.total; n++) {
+      const u = L.unitInfo(S, i, n);
+      rows.push(`<div class="card row" data-act="unit" data-item="${i.id}" data-n="${n}" style="cursor:pointer;padding:.4rem .7rem;margin:.25rem 0"><b class="sp">#${n}</b>${u.state === 'oos' ? `<span class="tag red">🔧 ${esc(u.issues[0].note || 'out of service')}</span>` : u.state === 'out' ? `<span class="tag blu">out – ${esc(u.held.borrower)} (back ${fd(u.held.end)})</span>` : '<span class="tag grn">in store</span>'}</div>`);
+    }
+    return `<h3>Each one <span class="small muted">(tap one for its page, scan its QR code to open it on a phone)</span></h3>${rows.join('')}`;
+  }
+  const qrUrl = (it, n) => location.origin + '/#' + (n ? `u=${it.id}.${n}` : `i=${it.id}`);
+  function qrSvg(url) { const q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }
+  function labelsHtml(ids) {
+    const items = ids.map(item).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name)), cells = [];
+    for (const it of items) for (let n = it.tracked ? 1 : 0; n <= (it.tracked ? it.total : 0); n++) {
+      cells.push(`<div class="qrl">${qrSvg(qrUrl(it, n))}<div class="qn">${esc(n ? L.unitName(it, n) : it.name)}</div><div class="qs">${esc(groupName)}</div></div>`);
+    }
+    return cells.length ? `<div class="qrgrid">${cells.join('')}</div>` : '<p class="muted">Nothing to label.</p>';
+  }
+  function qrLabels(ids) {
+    const n = (labelsHtml(ids).match(/class="qrl"/g) || []).length;
+    dialog(`<h2>QR labels</h2><p class="small muted" style="margin-top:0">${n} label${n === 1 ? '' : 's'}. Each QR code opens that item${ids.length === 1 && item(ids[0]).tracked ? ' (or that exact one, for numbered items)' : ''} on a phone – you need to be signed in. Print on sticky labels or paper, then stick them on.</p>
+      <div style="max-height:50vh;overflow:auto">${labelsHtml(ids)}</div><div class="row" style="margin-top:.6rem"><button class="pri" data-act="printqr" data-ids="${ids.join(',')}">🖨 Print</button><span class="sp"></span><button data-close>Close</button></div>`);
+  }
+  // What a phone sees after scanning a numbered unit's QR code
+  function unitDialog(itemId, n) {
+    const it = item(itemId); if (!it) return toast('That item no longer exists.');
+    if (!it.tracked) return itemDetail(itemId);
+    n = parseInt(n, 10); if (!(n >= 1 && n <= it.total)) return toast(`${it.name} only has ${it.total}.`);
+    const t = todayStr(), u = L.unitInfo(S, it, n), editor = can();
+    const tag = u.state === 'oos' ? '<span class="tag red">🔧 out of service</span>' : u.state === 'out' ? `<span class="tag blu">out with ${esc(u.held.borrower)}</span>` : '<span class="tag grn">in store</span>';
+    const cands = S.bookings.filter(b => b.itemId === it.id && (b.units || []).length < b.qty && !(b.units || []).includes(n)
+      && ((b.status === 'booked' && b.end >= t && b.start <= L.addDays(t, prefs.soonDays)) || b.status === 'out'));
+    const hist = S.bookings.filter(b => b.itemId === it.id && (b.units || []).includes(n) && b !== u.held).sort((a, b) => b.end.localeCompare(a.end)).slice(0, 5);
+    const done = (it.issues || []).filter(x => x.resolved && x.unit === n).slice(-3).reverse();
+    dialog(`<div class="row"><h2 class="sp">${esc(L.unitName(it, n))}</h2>${tag}</div>${it.code ? `<div class="small muted">${esc(it.code)}</div>` : ''}
+      ${u.issues.map(x => `<div class="alert warn"><div class="sp"><div class="t">Problem: ${esc(x.note)}</div><div class="d">reported ${fd(x.date)}${x.by ? ' by ' + esc(x.by) : ''}</div></div>${editor ? `<button class="sm pri" data-act="resolve" data-item="${it.id}" data-id="${x.id}">Fixed</button>` : ''}</div>`).join('')}
+      ${editor && !u.issues.length ? `<div class="row" style="margin:.7rem 0"><button class="pri" data-act="unitissue" data-item="${it.id}" data-n="${n}">🔧 Report a problem</button></div>` : ''}
+      ${u.held ? `<div class="card"><div class="small">With <b>${esc(u.held.borrower)}</b>, due back ${fd(u.held.end)}</div>${editor ? `<div class="row" style="margin-top:.4rem"><button class="sm pri" data-act="return" data-id="${u.held.id}">↩ Return</button></div>` : ''}</div>` : ''}
+      ${editor && !u.issues.length && !u.held ? cands.map(b => `<div class="card"><div class="small"><b>${esc(b.borrower)}</b> – ${b.qty} × ${esc(it.name)}, ${fd(b.start)} → ${fd(b.end)}${(b.units || []).length ? ` · ${b.units.length} of ${b.qty} scanned` : ''}</div><div class="row" style="margin-top:.4rem"><button class="sm pri" data-act="unitco" data-booking="${b.id}" data-item="${it.id}" data-n="${n}">${b.status === 'booked' ? 'Check out for them' : 'Add to their checkout'}</button></div></div>`).join('') : ''}
+      ${editor && u.state === 'store' && !cands.length ? `<div class="row" style="margin:.5rem 0"><button data-act="newbooking" data-item="${it.id}">+ Book it</button></div>` : ''}
+      ${hist.length ? `<h3>Recent</h3><div class="small">${hist.map(b => `<div><span class="muted">${fd(b.start)} → ${fd(b.end)}</span> ${esc(b.borrower)}${b.status === 'out' ? ' (out)' : ''}</div>`).join('')}</div>` : ''}
+      ${done.length ? `<h3>Fixed before</h3><div class="small">${done.map(x => `<div><span class="muted">${fd(x.resolvedOn)}</span> ${esc(x.note)}${x.fix ? ' → ' + esc(x.fix) : ''}</div>`).join('')}</div>` : ''}
+      <div class="row" style="margin-top:1rem"><button data-act="item" data-id="${it.id}">All ${esc(it.name)}</button><span class="sp"></span><button data-close>Close</button></div>`);
+  }
+  function openFromHash() {
+    const m = /^#(u|i)=([A-Za-z0-9]+)(?:\.(\d+))?$/.exec(location.hash); if (!m || !me || !S) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    if (m[1] === 'u') unitDialog(m[2], m[3]); else if (item(m[2])) itemDetail(m[2]); else toast('That item no longer exists.');
+  }
+  window.addEventListener('hashchange', openFromHash);
   function maintBlock(i) {
     const t = todayStr();
-    return `<h3>Maintenance</h3>${(i.issues || []).filter(x => !x.resolved).map(x => `<div class="alert warn"><div class="sp"><div class="t">${x.qty}× needs repair</div><div class="d">${esc(x.note)} · ${fd(x.date)}${x.by ? ' · returned by ' + esc(x.by) : ''}</div></div><button class="sm pri" data-act="resolve" data-item="${i.id}" data-id="${x.id}">Fixed</button></div>`).join('')}
+    return `<h3>Maintenance</h3>${(i.issues || []).filter(x => !x.resolved).map(x => `<div class="alert warn"><div class="sp"><div class="t">${x.unit ? esc(L.unitName(i, x.unit)) : x.qty + '×'} needs repair</div><div class="d">${esc(x.note)} · ${fd(x.date)}${x.by ? ' · returned by ' + esc(x.by) : ''}</div></div><button class="sm pri" data-act="resolve" data-item="${i.id}" data-id="${x.id}">Fixed</button></div>`).join('')}
       ${(i.tasks || []).map(k => { const due = L.taskDue(k), od = due < t; return `<div class="card row"><div class="sp">🔧 ${esc(k.name)} <span class="small muted">every ${k.everyDays} days</span><div class="small ${od ? '' : 'muted'}">${od ? '<span class="tag red">overdue</span> ' : ''}due ${fd(due)} · last done ${k.lastDone ? fd(k.lastDone) : 'never'}</div></div><button class="sm pri" data-act="taskdone" data-item="${i.id}" data-id="${k.id}">Done</button><button class="sm dng" data-act="taskdel" data-item="${i.id}" data-id="${k.id}">✕</button></div>`; }).join('')}
       <div class="row"><button class="sm" data-act="addtask" data-id="${i.id}">+ Regular maintenance task</button><button class="sm" data-act="issue" data-id="${i.id}">+ Report a problem</button></div>
       ${(i.history || []).length ? `<h3>Maintenance history</h3><div class="small">${i.history.slice(0, 8).map(h => `<div><span class="muted">${fd(h.date)}</span> ${esc(h.text)}</div>`).join('')}</div>` : ''}`;
@@ -584,7 +636,7 @@
     return `<div class="row"><h2 class="sp">Maintenance</h2><button class="pri" data-act="addtask">+ Regular task</button></div>
     <h3>Needs attention (${need.length})</h3>
     ${need.map(m => m.kind === 'issue'
-      ? `<div class="alert warn"><div class="sp"><div class="t">${m.issue.qty}× ${esc(m.item.name)} – repair</div><div class="d">${esc(m.issue.note) || 'No details'} · reported ${fd(m.issue.date)}${m.issue.by ? ' · returned by ' + esc(m.issue.by) : ''}</div></div><button class="sm pri" data-act="resolve" data-item="${m.item.id}" data-id="${m.issue.id}">Mark fixed</button></div>`
+      ? `<div class="alert warn"><div class="sp"><div class="t">${m.issue.unit ? esc(L.unitName(m.item, m.issue.unit)) : m.issue.qty + '× ' + esc(m.item.name)} – repair</div><div class="d">${esc(m.issue.note) || 'No details'} · reported ${fd(m.issue.date)}${m.issue.by ? ' · returned by ' + esc(m.issue.by) : ''}</div></div><button class="sm pri" data-act="resolve" data-item="${m.item.id}" data-id="${m.issue.id}">Mark fixed</button></div>`
       : `<div class="alert ${m.state === 'overdue' ? 'danger' : 'info'}"><div class="sp"><div class="t">${esc(m.item.name)}: ${esc(m.task.name)}</div><div class="d">${m.state === 'overdue' ? 'Overdue – was due' : 'Due'} ${fd(m.due)} (every ${m.task.everyDays} days)</div></div><button class="sm pri" data-act="taskdone" data-item="${m.item.id}" data-id="${m.task.id}">Done</button></div>`).join('') || '<div class="card">✅ Nothing needs maintenance.</div>'}
     <h3>All regular maintenance</h3>
     ${sched.length ? `<table><tr><th>Item</th><th>Task</th><th>Every</th><th>Last done</th><th>Next due</th></tr>${sched.map(m => `<tr><td>${esc(m.item.name)}</td><td>${esc(m.task.name)}</td><td>${m.task.everyDays}d</td><td>${m.task.lastDone ? fd(m.task.lastDone) : '–'}</td><td>${fd(m.due)} ${m.state === 'overdue' ? '<span class="tag red">overdue</span>' : m.state === 'due' ? '<span class="tag amb">soon</span>' : ''}</td></tr>`).join('')}</table>` : '<p class="muted">None set up. Examples: "Check pegs & guylines" every 90 days, "Test stove & hoses" every 180 days, "Check first aid kit expiry" every 30 days.</p>'}`;
@@ -734,6 +786,12 @@
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
     addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),
     checkout: async e => { const r = await call('checkOut', e.id); if (r.ok) { closeDlg(); toast('Checked out'); } else toast(r.error); },
+    unit: e => unitDialog(e.item, e.n),
+    unitissue: e => { const it = item(e.item); textPrompt(`Report a problem – ${esc(L.unitName(it, +e.n))}`, "What's wrong?", async n => { if (!String(n || '').trim()) return { ok: false, error: "Say what's wrong." }; const r = await call('reportUnitIssue', e.item, e.n, n); if (r.ok) { toast('Reported – it is now on the maintenance list'); setTimeout(() => unitDialog(e.item, e.n), 0); } return r; }); },
+    unitco: async e => { const r = await call('scanCheckOut', e.booking, e.n); if (r.ok) { toast('Checked out'); unitDialog(e.item, e.n); } else toast(r.error); },
+    qrlabels: e => qrLabels([e.id]),
+    allqr: () => qrLabels(S.items.map(i => i.id)),
+    printqr: e => printHtml(labelsHtml(e.ids.split(','))),
     packing: e => packingList(e.id),
     printpack: e => printPacking(e.id),
     copypack: async e => { const ev = S.events.find(x => x.id === e.id), rows = packingRows(ev); const t = `${ev.name} – packing list\n` + rows.map(r => `[ ] ${r.qty}× ${r.item} – ${r.who} (back ${r.end})`).join('\n'); try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (x) { toast('Could not copy'); } },
