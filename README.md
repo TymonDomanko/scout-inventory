@@ -136,3 +136,5 @@ Bookings that bring other items along (BBQ → gas bottle) ask for the companion
 ## Not enough ready for an upcoming booking
 
 Items with states can still be booked up to the full number that exist. Within 14 days of a booking starting, if there aren't enough *ready* units in store to cover it (counting earlier bookings first), an alert says how many more are needed ("Gas bottle: 4 more ready needed for Owls"). It's a blue heads-up from two weeks out and becomes a "needs action" warning from a week out, which also puts it in the email summary. Refill or repair some and use Change state; the alert clears by itself.
+
+The two windows (14 and 7 days by default) can be changed by admins under Settings → Ready-stock warnings.

@@ -514,6 +514,10 @@ t('booking more than is ready is allowed, with a heads-up 2 weeks out and an esc
   assert(a[0].level === 'warn' && /in 6 days/.test(a[0].detail));
   assert(L.moveState(s, gas.id, 'Empty', 'Full', 4, '', T).ok);
   assert.strictEqual(L.alerts(s, T, 7).filter(x => x.type === 'readyShort').length, 0);
+  assert(!L.setReadyWarn(s, 5, 9, T).ok && !L.setReadyWarn(s, 0, 0, T).ok);
+  assert(L.setLevels(s, gas.id, { Full: 2, Empty: 4 }, T).ok && L.setReadyWarn(s, 40, 20, T).ok); // heads-up now reaches the 30-day booking, and 'needs action' starts 20 days out
+  a = L.alerts(s, T, 7).filter(x => x.type === 'readyShort');
+  assert(a.length === 2 && a.find(x => /Owls/.test(x.title)).level === 'warn');
   void near;
 });
 console.log(n + ' tests passed');

@@ -73,6 +73,15 @@
   }
 
   /* ---------- alerts / notifications ---------- */
+  // How far ahead to warn when too few ready units cover a booking: heads-up from `early` days, needs-action from `late` days (shared setting).
+  const readyWarn = s => { const w = (s.settings && s.settings.readyWarn) || {}, early = parseInt(w.early, 10) || 14, late = Math.min(parseInt(w.late, 10) || 7, early); return { early, late }; };
+  function setReadyWarn(s, early, late, today) {
+    early = parseInt(early, 10); late = parseInt(late, 10);
+    if (!(early >= 1 && early <= 90) || !(late >= 1 && late <= 90)) return { ok: false, error: 'Enter whole numbers of days between 1 and 90.' };
+    if (late > early) return { ok: false, error: 'The "needs action" days can\'t be more than the heads-up days.' };
+    s.settings = s.settings || {}; s.settings.readyWarn = { early, late };
+    log(s, `Ready-stock warnings set: heads-up ${early} days out, needs action ${late} days out`, today); return { ok: true };
+  }
   function alerts(state, today, soonDays) {
     soonDays = soonDays || (state.settings && state.settings.soonDays) || 7;
     const horizon = addDays(today, soonDays);
@@ -122,11 +131,11 @@
     // 2 weeks out it's a heads-up, a week out it needs action. Earlier bookings are counted first (running total).
     for (const it of state.items) {
       if (!(it.returnStates || []).length) continue;
-      const ready = levelsInStore(state, it, today).ready; let used = 0;
-      const ups = state.bookings.filter(b => b.itemId === it.id && b.status === 'booked' && b.start <= addDays(today, 14)).sort((a, b) => a.start.localeCompare(b.start));
+      const ready = levelsInStore(state, it, today).ready, w = readyWarn(state); let used = 0;
+      const ups = state.bookings.filter(b => b.itemId === it.id && b.status === 'booked' && b.start <= addDays(today, w.early)).sort((a, b) => a.start.localeCompare(b.start));
       for (const b of ups) {
         used += b.qty; const short = used - ready; if (short <= 0) continue;
-        const need = Math.min(short, b.qty), d = Math.max(0, diffDays(today, b.start)), soon = d <= 7;
+        const need = Math.min(short, b.qty), d = Math.max(0, diffDays(today, b.start)), soon = d <= w.late;
         res.push({ level: soon ? 'warn' : 'info', type: 'readyShort', bookingId: b.id, itemId: it.id,
           title: `${it.name}: ${need} more ready needed for ${b.borrower}`,
           detail: `Starts ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : 'in ' + d + ' days'} (${b.start}) – ${b.qty} booked, only ${Math.max(0, Math.min(b.qty, ready - (used - b.qty)))} ready in store. Fix by refilling/repairing (Change state) or buying more.` });
@@ -714,7 +723,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { readyWarn, setReadyWarn, parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     overdueReminder, taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };

@@ -26,6 +26,8 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   r = await admin('/api/admin', { action: 'invite', role: 'leader' }); assert(r.code);
   assert((await leader('/api/join', { code: r.code, name: 'Bob', password: 'bobs password' })).ok); ok('join with invite');
   assert(!(await anon('/api/join', { code: r.code, name: 'Eve', password: 'evil password' })).ok); ok('invite is single use');
+  assert.strictEqual((await leader('/api/op', { op: 'setReadyWarn', args: [10, 5], today })).status, 403);
+  r = await admin('/api/op', { op: 'setReadyWarn', args: [10, 5], today }); assert(r.ok && r.state.settings.readyWarn.early === 10); ok('ready-stock warning days: admin only');
   r = await admin('/api/admin', { action: 'invite', role: 'viewer' });
   assert((await viewer('/api/join', { code: r.code, name: 'Vic', password: 'vics password' })).ok);
   assert((await leader('/api/admin', { action: 'list' })).status === 403); ok('leader cannot use admin API');

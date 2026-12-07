@@ -784,6 +784,10 @@
     ${isAdmin() ? `<h3>Team</h3><div class="card">${admData ? `<table>${admData.users.map(u => `<tr><td>${esc(u.name)}</td><td><select data-role="${u.id}" style="width:auto">${roles(u.role)}</select></td><td style="text-align:right"><button class="sm" data-act="resetpw" data-id="${u.id}">Reset password</button> <button class="sm dng" data-act="rmuser" data-id="${u.id}">Remove</button></td></tr>`).join('')}</table>
       ${admData.invites.length ? `<h3>Pending invites</h3>${admData.invites.map(i => `<div class="row small"><span class="sp">${i.role} · expires ${fd(L.toISO(new Date(i.expires * 1000)))} · by ${esc(i.created_by)}</span><button class="sm" data-act="revoke" data-id="${i.id}">Revoke</button></div>`).join('')}` : ''}
       <div class="row" style="margin-top:.6rem"><select id="invrole" style="width:auto"><option>leader</option><option>viewer</option><option>admin</option></select><button class="pri" data-act="invite">+ Create invite link</button></div>` : '<span class="muted">Loading…</span>'}</div>` : ''}
+    ${isAdmin() ? `<h3>Ready-stock warnings</h3><div class="card"><p class="small muted" style="margin-top:0">For items with states (e.g. gas bottles): when a booking is coming up and too few units are <b>ready</b> to cover it, warn that more are needed. Shared by the whole group.</p>
+      <div class="two"><div><label style="margin-top:0">Heads-up this many days before</label><input type="number" id="rw-early" min="1" max="90" value="${L.readyWarn(S).early}"></div>
+      <div><label style="margin-top:0">"Needs action" this many days before</label><input type="number" id="rw-late" min="1" max="90" value="${L.readyWarn(S).late}"></div></div>
+      <div class="err" id="rw-err"></div><div class="row" style="margin-top:.6rem"><button class="pri" data-act="readywarn">Save</button></div></div>` : ''}
     ${isAdmin() ? digestCard() : ''}
     <h3>Data</h3><div class="card"><p class="small muted" style="margin-top:0">Shared by everyone in the group and saved on the server. Backups are a good habit.</p>
       <div class="row"><button data-act="export">⬇ Export backup (JSON)</button>${isAdmin() ? '<button data-act="import">⬆ Import backup</button>' : ''}<button data-act="csv">⬇ Items list (CSV)</button><button data-act="print">🖨 Print</button></div><input type="file" id="file" accept=".json" hidden></div>
@@ -923,6 +927,7 @@
     packing: e => packingList(e.id),
     printpack: e => printPacking(e.id),
     copypack: async e => { const ev = S.events.find(x => x.id === e.id), rows = packingRows(ev); const t = `${ev.name} – packing list\n` + rows.map(r => `[ ] ${r.qty}× ${r.item} – ${r.who} (back ${r.end})`).join('\n'); try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (x) { toast('Could not copy'); } },
+    readywarn: async () => { const r = await call('setReadyWarn', $('#rw-early').value, $('#rw-late').value); if (r.ok) toast('Saved'); else $('#rw-err').textContent = r.error; },
     digestsave: async () => {
       const r = await api('/api/admin', { action: 'digestSave', enabled: $('#dg-on').checked, to: $('#dg-to').value, freq: $('#dg-freq').value, soon: $('#dg-soon').value, tz: $('#dg-tz').value, overdue: $('#dg-od').checked, every: $('#dg-every').value });
       if (r.ok) { toast('Saved'); loadAdmin(); } else $('#dg-err').textContent = r.error;
