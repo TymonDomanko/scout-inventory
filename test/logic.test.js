@@ -387,4 +387,29 @@ t('individually tracked units: per-unit problems and scan check-out', () => {
   assert(L.returnBooking(s, b.id, { qty: 2 }, T).ok); assert.strictEqual(L.unitInfo(s, tent, 1).state, 'store');
   assert(L.resolveIssue(s, tent.id, tent.issues[0].id, 'new zip', T).ok); assert.strictEqual(L.unitInfo(s, tent, 3).state, 'store');
 });
+t('return states: each returned unit must be given a state; mass return and partial returns', () => {
+  const s = L.newState();
+  const gas = L.saveItem(s, { name: 'Gas bottle', total: 8, returnStates: 'Full, partial ,Empty, full' }, T).item;
+  assert.deepStrictEqual(gas.returnStates, ['Full', 'partial', 'Empty']);
+  const mug = L.saveItem(s, { name: 'Mug', total: 4 }, T).item;
+  const out = (it, q) => { const b = L.createBooking(s, { itemId: it.id, qty: q, start: T, end: T, borrower: 'Cubs' }, T).booking; L.checkOut(s, b.id, T); return b; };
+  let b = out(gas, 6);
+  assert(!L.returnBooking(s, b.id, { qty: 6 }, T).ok);                                         // no states given
+  assert(!L.returnBooking(s, b.id, { qty: 6, states: { Full: 2, partial: 2, Empty: 1 } }, T).ok); // adds up to 5, not 6
+  assert(!L.returnBooking(s, b.id, { qty: 6, states: { Full: 7, Bogus: 1 } }, T).ok);            // unknown names are ignored
+  assert.strictEqual(b.status, 'out'); assert.strictEqual(b.returned || 0, 0);                   // failed returns change nothing
+  assert(L.returnBooking(s, b.id, { qty: 4, states: { Full: 2, partial: 2 } }, T).ok && b.status === 'out');
+  assert(L.returnBooking(s, b.id, { qty: 2, states: { Empty: 2 } }, T).ok && b.status === 'returned');
+  assert.deepStrictEqual(b.stateLog.map(l => l.states), [{ Full: 2, partial: 2 }, { Empty: 2 }]);
+  assert(/4 returned|returned 2× Gas bottle \(2 Empty\)/.test(s.log[0].msg));
+  // items without states are unaffected
+  const m = out(mug, 2); assert(L.returnBooking(s, m.id, { qty: 2 }, T).ok && !m.stateLog);
+  // mass return: 2 full / 2 partial / 2 empty for six, all or nothing
+  b = out(gas, 6); const m2 = out(mug, 1);
+  assert(!L.returnMany(s, [{ id: m2.id, qty: 1 }, { id: b.id, qty: 6, states: { Full: 2 } }], T).ok && m2.status === 'out');
+  assert(L.returnMany(s, [{ id: m2.id, qty: 1 }, { id: b.id, qty: 6, states: { Full: 2, partial: 2, Empty: 2 } }], T).ok);
+  assert.deepStrictEqual(s.bookings.find(x => x.id === b.id).stateLog[0].states, { Full: 2, partial: 2, Empty: 2 });
+  // states can be cleared again
+  L.saveItem(s, { id: gas.id, name: 'Gas bottle', total: 8, returnStates: '' }, T); assert.deepStrictEqual(gas.returnStates, []);
+});
 console.log(n + ' tests passed');
