@@ -119,3 +119,11 @@ For items with return states, the **condition is also recorded when they go out*
 - The item (and the Items list) keeps a running tally of what's **in store**: e.g. *3 Full · 3 Partial · 4 Empty*. Taking units out removes them from the tally; returning adds them back in the state they came back in.
 - Units never recorded show as **n not recorded**. **🔢 Count what's in store** on the item lets you do a quick stock-take to set the tally; it can't be more than what's actually in store.
 - Items without states are unaffected. Existing items start with everything "not recorded" until you count or they go out and come back.
+
+## Ready states and changing state
+
+On an item with return states, **Ready to go straight back out** lists the states that can be checked out again without action (e.g. `Full, Partial`). Any other state (e.g. `Empty`) shows ⚠, can't be picked up, and raises an info alert until someone deals with it. Leave it blank and every state counts as ready.
+
+**🔄 Change state** (leaders and admins) moves units between states without checking anything out, e.g. 4 Empty → Full after a refill. It is logged in the item history.
+
+Bookings that bring other items along (BBQ → gas bottle) ask for the companion's condition at check-out, and a mass booking adds up what each line needs (BBQ ×2 + Lantern ×3 = 2 + 6 bottles).
