@@ -112,3 +112,10 @@ Labels print as a grid; the QR codes are made in the browser (no internet needed
 
 ## Return states (e.g. gas bottles: Full / Partial / Empty)
 On an item's form, **Return states** takes a comma-separated list such as `Full, Partial, Empty`. From then on, whenever that item is returned – one at a time or in a **mass return** – you must say what state each returning unit is in: boxes for each state that add up to the number coming back (e.g. 6 returned = 2 Full + 2 Partial + 2 Empty), with **All Full / All Partial / All Empty** buttons for the common case and a live "x of y assigned". A return that doesn't add up is refused and nothing is saved. The result shows on the booking, in the activity log, and under **How it came back** on the item. Items with no states listed are unaffected. A booking returned in several goes records each go.
+
+### Tracking what's full or empty (pickup states + running tally)
+For items with return states, the **condition is also recorded when they go out**, not just when they come back: single check-out, mass check-out, and "Check out now" on a booking or mass booking all show the same boxes (pre-filled as all *first state*, e.g. Full – change it if they aren't), and a check-out that doesn't add up is refused. Scanning a unit QR code to check it out asks the same.
+- Each booking then shows **↗ Took: 5 Full, 1 Partial** and **↩ Came back: 1 Full, 1 Partial, 4 Empty**.
+- The item (and the Items list) keeps a running tally of what's **in store**: e.g. *3 Full · 3 Partial · 4 Empty*. Taking units out removes them from the tally; returning adds them back in the state they came back in.
+- Units never recorded show as **n not recorded**. **🔢 Count what's in store** on the item lets you do a quick stock-take to set the tally; it can't be more than what's actually in store.
+- Items without states are unaffected. Existing items start with everything "not recorded" until you count or they go out and come back.

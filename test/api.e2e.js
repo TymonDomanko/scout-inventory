@@ -125,8 +125,11 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   r = await admin('/api/op', { op: 'scanCheckOut', args: [bellB, 3], today }); assert(r.ok && r.state.bookings.find(b => b.id === bellB).units[0] === 3); ok('unit: scan checks out and tags the tent');
   // return states
   r = await admin('/api/op', { op: 'saveItem', args: [{ name: 'Gas bottle', total: 6, returnStates: 'Full, Partial, Empty' }], today }); const gasId = r.state.items.find(i => i.name === 'Gas bottle').id;
-  r = await admin('/api/op', { op: 'createBooking', args: [{ itemId: gasId, qty: 6, start: today, end: today, borrower: 'Owls', checkOut: true }], today }); const gasB = r.booking.id;
+  r = await admin('/api/op', { op: 'createBooking', args: [{ itemId: gasId, qty: 6, start: today, end: today, borrower: 'Owls', checkOut: true }], today }); assert(!r.ok && /Say the state/.test(r.error)); ok('pickup states: check out now refused without them');
+  r = await admin('/api/op', { op: 'createBooking', args: [{ itemId: gasId, qty: 6, start: today, end: today, borrower: 'Owls', checkOut: true, states: { Full: 5, Partial: 1 } }], today }); const gasB = r.booking.id;
+  assert(r.ok && r.booking.pickup.Full === 5); ok('pickup states: recorded on the booking');
   r = await admin('/api/op', { op: 'returnBooking', args: [gasB, { qty: 6 }], today }); assert(!r.ok && /Say the state/.test(r.error)); ok('states: return refused without them');
   r = await admin('/api/op', { op: 'returnMany', args: [[{ id: gasB, qty: 6, states: { Full: 2, Partial: 2, Empty: 2 } }]], today }); assert(r.ok && r.state.bookings.find(b => b.id === gasB).stateLog[0].states.Empty === 2); ok('states: 2 full / 2 partial / 2 empty mass return');
+  r = await admin('/api/op', { op: 'setLevels', args: [gasId, { Full: 0 }], today }); assert(r.ok); ok('levels: count saved');
   console.log(n + ' checks passed');
 })().catch(e => { console.error('FAIL', e); process.exit(1); });
