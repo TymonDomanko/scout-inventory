@@ -113,6 +113,45 @@ async function applyOp(env, user, op, args, today) {
   return fail('Busy – please try again.', 409);
 }
 
+/* ---------- email digest (daily cron; sent through Resend) ---------- */
+const DIGEST_DEFAULT = { enabled: false, to: [], freq: 'daily', soon: 7, tz: 'Australia/Sydney', lastSent: '' };
+const getDigest = async env => {
+  const r = await env.DB.prepare("SELECT value FROM meta WHERE key='digest'").first();
+  return Object.assign({}, DIGEST_DEFAULT, r ? JSON.parse(r.value) : {});
+};
+const putDigest = (env, cfg) => env.DB.prepare("INSERT OR REPLACE INTO meta (key,value) VALUES ('digest',?)").bind(JSON.stringify(cfg)).run();
+const validTz = tz => { try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); return true; } catch (e) { return false; } };
+const localToday = tz => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const localDow = tz => new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(new Date());
+async function sendEmail(env, to, subject, text, html) {
+  if (!env.RESEND_API_KEY) return { ok: false, error: 'Email sending is not set up yet (no RESEND_API_KEY secret).' };
+  const from = env.DIGEST_FROM || 'Scout Inventory <onboarding@resend.dev>';
+  let r; try { r = await fetch(env.RESEND_URL || 'https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ from, to, subject, text, html }) }); }
+  catch (e) { return { ok: false, error: 'Could not reach the email service.' }; }
+  if (r.ok) return { ok: true };
+  const j = await r.json().catch(() => ({}));
+  return { ok: false, error: 'The email service refused it: ' + (j.message || j.error || r.status) };
+}
+// force = "send now" test: ignores the schedule and the enabled switch, and says so even if nothing is due.
+async function runDigest(env, force) {
+  const cfg = await getDigest(env);
+  if (!force && !cfg.enabled) return { ok: true, skipped: 'off' };
+  if (!cfg.to.length) return { ok: false, error: 'Add at least one email address first.' };
+  const today = localToday(cfg.tz), dow = localDow(cfg.tz);
+  if (!force) {
+    if (cfg.lastSent === today) return { ok: true, skipped: 'already sent today' };
+    if (cfg.freq === 'weekly' && dow !== 'Mon') return { ok: true, skipped: 'not Monday' };
+    if (cfg.freq === 'weekdays' && (dow === 'Sat' || dow === 'Sun')) return { ok: true, skipped: 'weekend' };
+  }
+  const state = JSON.parse((await env.DB.prepare('SELECT json FROM state WHERE id=1').first()).json);
+  L.migrateBundles(state);
+  const d = L.digest(state, today, cfg.soon, await group(env));
+  if (!force && !d.count) return { ok: true, skipped: 'nothing to report' };
+  const r = await sendEmail(env, cfg.to, (force ? '[Test] ' : '') + d.subject, d.text, d.html);
+  if (r.ok && !force) { cfg.lastSent = today; await putDigest(env, cfg); }
+  return Object.assign(r, { count: d.count });
+}
+
 async function admin(env, user, body, url) {
   if (user.role !== 'admin') return fail('Admins only.', 403);
   const id = parseInt(body.id, 10);
@@ -144,6 +183,19 @@ async function admin(env, user, body, url) {
       }
       return json({ ok: true });
     }
+    case 'digestGet': return json({ ok: true, cfg: await getDigest(env), emailReady: !!env.RESEND_API_KEY, from: env.DIGEST_FROM || '' });
+    case 'digestSave': {
+      const to = [...new Set((Array.isArray(body.to) ? body.to : String(body.to || '').split(/[\s,;]+/)).map(x => String(x).trim().toLowerCase()).filter(Boolean))];
+      if (to.length > 10) return fail('At most 10 email addresses.');
+      if (to.some(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x) || x.length > 120)) return fail('One of those email addresses doesn\'t look right.');
+      if (!['daily', 'weekdays', 'weekly'].includes(body.freq)) return fail('Choose how often.');
+      const soon = Math.min(60, Math.max(1, parseInt(body.soon, 10) || 7)), tz = String(body.tz || 'Australia/Sydney');
+      if (!validTz(tz)) return fail('Unknown time zone.');
+      const old = await getDigest(env);
+      await putDigest(env, { enabled: !!body.enabled, to, freq: body.freq, soon, tz, lastSent: old.lastSent });
+      return json({ ok: true });
+    }
+    case 'digestTest': { const r = await runDigest(env, true); return json(r.ok ? r : { ok: false, error: r.error }); }
     case 'resetPassword': {
       const pw = String(body.password || '');
       if (pw.length < 8 || pw.length > 200) return fail('Password must be at least 8 characters.');
@@ -159,6 +211,7 @@ async function admin(env, user, body, url) {
 
 async function handle(req, env) {
   const url = new URL(req.url), path = url.pathname;
+  if (!env.DB) return json({ ok: false, code: 'nodb', error: 'The database is not connected. In wrangler.toml the D1 binding must be named exactly DB.' }, 503);
   if (req.method !== 'GET' && req.headers.get('x-requested-with') !== 'scout') return fail('Bad request.', 403); // CSRF guard
   const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
 
@@ -220,6 +273,11 @@ export default {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
     if (!path.startsWith('/api/')) return env.ASSETS.fetch(req);
-    try { return await handle(req, env); } catch (e) { console.error(e); return fail('Server error.', 500); }
+    try { return await handle(req, env); } catch (e) {
+      console.error(e);
+      if (/no such table/i.test(String(e && e.message || e))) return json({ ok: false, code: 'nomigrate', error: 'The database exists but has no tables yet. Run the migrations (npm run deploy, or paste migrations/0001_init.sql into the D1 console).' }, 503);
+      return fail('Server error.', 500);
+    }
   },
+  async scheduled(event, env, ctx) { ctx.waitUntil(runDigest(env, false).catch(e => console.error('digest', e))); },
 };

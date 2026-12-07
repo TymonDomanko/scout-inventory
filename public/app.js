@@ -7,7 +7,7 @@
   const todayStr = () => L.toISO(new Date());
   const fd = s => s ? L.parse(s).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
 
-  let S = null, version = 0, me = null, groupName = '', needsSetup = false, authMode = '', admData = null, busy = false;
+  let S = null, version = 0, me = null, groupName = '', needsSetup = false, authMode = '', admData = null, digData = null, busy = false, bootError = null;
   const prefs = Object.assign({ soonDays: 7, notify: false }, JSON.parse(localStorage.getItem(PREFS) || '{}'));
   const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify(prefs));
   const can = () => me && me.role !== 'viewer';
@@ -34,6 +34,7 @@
   }
   async function boot() {
     const r = await api('/api/me');
+    bootError = r.ok ? null : { code: r.code, error: r.error || 'The server did not answer properly.' };
     if (r.ok) { needsSetup = r.needsSetup; groupName = r.group; me = r.user; }
     if (me) { const st = await api('/api/state'); if (st.ok) { S = st.state; version = st.version; } }
     if (!me && /^#join=/.test(location.hash)) authMode = 'join';
@@ -79,7 +80,13 @@
   /* ---------- views ---------- */
   function alertsNow() { return S ? L.alerts(S, todayStr(), prefs.soonDays) : []; }
 
+  function errorView() {
+    const hint = { nodb: 'Fix: open <code>wrangler.toml</code> and make sure the D1 section says <code>binding = "DB"</code>, then deploy again.',
+      nomigrate: 'Fix: run <b>npm run deploy</b> (or the "Test &amp; deploy" workflow on GitHub), which creates the tables. Or paste <code>migrations/0001_init.sql</code> into the database\'s Console tab in Cloudflare.' }[bootError.code] || 'If this keeps happening, check the deployment logs in Cloudflare (Workers → your worker → Logs).';
+    return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>Can't start the inventory</h2><p>${esc(bootError.error)}</p><p class="small muted">${hint}</p><button class="pri" data-act="retry">Try again</button></div>`;
+  }
   function authView() {
+    if (bootError) return errorView();
     const join = authMode === 'join', code = join ? decodeURIComponent(location.hash.slice(6)) : '';
     if (needsSetup) return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>Set up your group</h2><p class="muted">You're the first person here, so you'll be the admin. You can invite the other leaders afterwards.</p>
       <form data-form="setup"><label>Group name</label><input name="group" placeholder="e.g. 1st Anytown Scouts" required>
@@ -448,7 +455,29 @@
     ${evs.map(e => `<div class="card"><div class="row"><b class="sp">${esc(e.name)}</b><span class="small muted">${e.start ? fd(e.start) + (e.end && e.end !== e.start ? ' → ' + fd(e.end) : '') : 'no dates'}</span><button class="sm" data-act="editevent" data-id="${e.id}">Edit</button></div>
       ${holdings(a => a.type === 'event' && a.eventId === e.id)}
       ${(e.patrols || []).map(p => `<div class="card" style="margin-left:1rem;background:#fafcfb"><div class="row"><span class="sp">🏕 <b>${esc(p.name)}</b></span><button class="sm" data-act="massbook" data-assign="eventPatrol:${e.id}:${p.id}">+ Book items</button><button class="sm" data-act="editep" data-event="${e.id}" data-id="${p.id}">Edit</button></div>${memberLine(p.members)}${holdings(a => a.epId === p.id)}</div>`).join('')}
-      <div style="margin-top:.4rem"><button class="sm" data-act="addep" data-event="${e.id}">+ Patrol for this event</button> <button class="sm" data-act="massbook" data-assign="event:${e.id}">+ Book items for event</button> <button class="sm" data-act="moveret" data-id="${e.id}">📅 Move return date</button></div></div>`).join('') || '<p class="muted small">No events yet.</p>'}`;
+      <div style="margin-top:.4rem"><button class="sm" data-act="addep" data-event="${e.id}">+ Patrol for this event</button> <button class="sm" data-act="massbook" data-assign="event:${e.id}">+ Book items for event</button> <button class="sm" data-act="moveret" data-id="${e.id}">📅 Move return date</button> <button class="sm" data-act="packing" data-id="${e.id}">📋 Packing list</button></div></div>`).join('') || '<p class="muted small">No events yet.</p>'}`;
+  }
+  // Everything booked for an event (and its patrols): who has what, with tick boxes. Printable.
+  function packingRows(ev) {
+    const rows = S.bookings.filter(b => (b.status === 'booked' || b.status === 'out') && b.assign && b.assign.eventId === ev.id)
+      .map(b => ({ item: (item(b.itemId) || { name: '(deleted)' }).name, qty: b.qty - (b.returned || 0) || b.qty, who: b.assign.type === 'eventPatrol' ? b.borrower.replace(/^.*? – /, '') : 'Whole event', status: b.status, end: b.end }));
+    return rows.sort((a, b) => a.item.localeCompare(b.item) || a.who.localeCompare(b.who));
+  }
+  function packingHtml(ev) {
+    const rows = packingRows(ev), total = rows.reduce((n, r) => n + r.qty, 0);
+    return `<h2 style="margin:0">${esc(ev.name)} – packing list</h2><div class="small muted" style="margin-bottom:.6rem">${ev.start ? fd(ev.start) + (ev.end && ev.end !== ev.start ? ' → ' + fd(ev.end) : '') + ' · ' : ''}${esc(groupName)} · printed ${fd(todayStr())}</div>`
+      + (rows.length ? `<table class="pack"><tr><th>Item</th><th>Qty</th><th>For</th><th>Return by</th><th>Packed</th><th>Back</th></tr>${rows.map(r => `<tr><td>${esc(r.item)}</td><td>${r.qty}</td><td>${esc(r.who)}</td><td>${fd(r.end)}</td><td class="box">${r.status === 'out' ? '✔ out' : '☐'}</td><td class="box">☐</td></tr>`).join('')}</table><p class="small muted">${rows.length} line${rows.length === 1 ? '' : 's'}, ${total} item${total === 1 ? '' : 's'} in total.</p>` : '<p class="muted">Nothing is booked for this event yet.</p>');
+  }
+  function packingList(id) {
+    const ev = S.events.find(x => x.id === id); if (!ev) return;
+    dialog(`${packingHtml(ev)}<div class="row" style="margin-top:.6rem"><button class="pri" data-act="printpack" data-id="${id}">🖨 Print</button><button data-act="copypack" data-id="${id}">Copy as text</button><span class="sp"></span><button data-close>Close</button></div>`);
+  }
+  function printPacking(id) {
+    const ev = S.events.find(x => x.id === id); if (!ev) return;
+    const d = document.createElement('div'); d.id = 'printarea'; d.innerHTML = packingHtml(ev); document.body.appendChild(d);
+    document.body.classList.add('printing');
+    const done = () => { document.body.classList.remove('printing'); d.remove(); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done); window.print(); setTimeout(() => { if (document.getElementById('printarea')) done(); }, 60000);
   }
   function delBtn(act, data) { return `<button type="button" class="dng" data-del="${act}" ${data}>Delete</button>`; }
   function patrolForm(id) {
@@ -592,12 +621,32 @@
     ${isAdmin() ? `<h3>Team</h3><div class="card">${admData ? `<table>${admData.users.map(u => `<tr><td>${esc(u.name)}</td><td><select data-role="${u.id}" style="width:auto">${roles(u.role)}</select></td><td style="text-align:right"><button class="sm" data-act="resetpw" data-id="${u.id}">Reset password</button> <button class="sm dng" data-act="rmuser" data-id="${u.id}">Remove</button></td></tr>`).join('')}</table>
       ${admData.invites.length ? `<h3>Pending invites</h3>${admData.invites.map(i => `<div class="row small"><span class="sp">${i.role} · expires ${fd(L.toISO(new Date(i.expires * 1000)))} · by ${esc(i.created_by)}</span><button class="sm" data-act="revoke" data-id="${i.id}">Revoke</button></div>`).join('')}` : ''}
       <div class="row" style="margin-top:.6rem"><select id="invrole" style="width:auto"><option>leader</option><option>viewer</option><option>admin</option></select><button class="pri" data-act="invite">+ Create invite link</button></div>` : '<span class="muted">Loading…</span>'}</div>` : ''}
+    ${isAdmin() ? digestCard() : ''}
     <h3>Data</h3><div class="card"><p class="small muted" style="margin-top:0">Shared by everyone in the group and saved on the server. Backups are a good habit.</p>
       <div class="row"><button data-act="export">⬇ Export backup (JSON)</button>${isAdmin() ? '<button data-act="import">⬆ Import backup</button>' : ''}<button data-act="csv">⬇ Items list (CSV)</button><button data-act="print">🖨 Print</button></div><input type="file" id="file" accept=".json" hidden></div>
     ${isAdmin() ? '<div class="card"><div class="row"><button data-act="demo">Load example data</button><span class="sp"></span><button class="dng" data-act="reset">Erase everything</button></div></div>' : ''}
     <h3>Activity log</h3><div class="card small">${S.log.slice(0, 60).map(l => `<div><span class="muted">${l.t}</span> ${esc(l.msg)}${l.who ? ` <span class="muted">– ${esc(l.who)}</span>` : ''}</div>`).join('') || '<span class="muted">Empty.</span>'}</div>`;
   }
-  async function loadAdmin() { const r = await api('/api/admin', { action: 'list' }); if (r.ok) { admData = r; if (view === 'settings') render(); } }
+  async function loadAdmin() {
+    const r = await api('/api/admin', { action: 'list' }), g = await api('/api/admin', { action: 'digestGet' });
+    if (g.ok) digData = g;
+    if (r.ok) { admData = r; }
+    if ((r.ok || g.ok) && view === 'settings') render();
+  }
+  function digestCard() {
+    if (!digData) return '<h3>Email summary</h3><div class="card muted small">Loading…</div>';
+    const c = digData.cfg;
+    return `<h3>Email summary</h3><div class="card" id="digest">
+      <p class="small muted" style="margin-top:0">Get overdue returns, missed collections, short stock and things coming up by email, so nobody has to open the app to find out. Nothing is sent on days when there's nothing to report.</p>
+      ${digData.emailReady ? '' : `<div class="card small" style="background:#fff7e6;border-color:#f0c36d"><b>Email sending isn't set up yet.</b> It needs a free <b>Resend</b> account: create an API key, then in Cloudflare open your worker → Settings → Variables and Secrets and add a secret named <code>RESEND_API_KEY</code>. To email anyone other than yourself, verify your domain in Resend and also add <code>DIGEST_FROM</code> (e.g. <code>Scout Inventory &lt;inventory@yourgroup.org.au&gt;</code>). See the README.</div>`}
+      <label style="display:flex;gap:.5rem;align-items:center;color:inherit;margin-top:0"><input type="checkbox" id="dg-on" ${c.enabled ? 'checked' : ''}> <b>Send the email summary</b></label>
+      <label>Send to (one or more email addresses)</label><textarea id="dg-to" rows="2" placeholder="quartermaster@example.com, leader@example.com">${esc(c.to.join(', '))}</textarea>
+      <div class="two"><div><label>How often</label><select id="dg-freq">${[['daily', 'Every day'], ['weekdays', 'Weekdays only'], ['weekly', 'Mondays only']].map(([v, n]) => `<option value="${v}" ${c.freq === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div><label>"Coming up" window (days)</label><input type="number" id="dg-soon" min="1" max="60" value="${c.soon}"></div></div>
+      <label>Time zone (sent around 6–7am)</label><input id="dg-tz" value="${esc(c.tz)}" list="tzs"><datalist id="tzs">${['Australia/Sydney', 'Australia/Melbourne', 'Australia/Brisbane', 'Australia/Adelaide', 'Australia/Perth', 'Australia/Hobart', 'Australia/Darwin'].map(z => `<option value="${z}">`).join('')}</datalist>
+      <div class="err" id="dg-err"></div>
+      <div class="row" style="margin-top:.6rem"><button class="pri" data-act="digestsave">Save</button><button data-act="digesttest" ${digData.emailReady ? '' : 'disabled'}>Send a test now</button></div></div>`;
+  }
   function demo() {
     const t = todayStr(), a = n => L.addDays(t, n), s = L.newState();
     const add = (d) => L.saveItem(s, d, t).item;
@@ -685,6 +734,20 @@
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
     addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),
     checkout: async e => { const r = await call('checkOut', e.id); if (r.ok) { closeDlg(); toast('Checked out'); } else toast(r.error); },
+    packing: e => packingList(e.id),
+    printpack: e => printPacking(e.id),
+    copypack: async e => { const ev = S.events.find(x => x.id === e.id), rows = packingRows(ev); const t = `${ev.name} – packing list\n` + rows.map(r => `[ ] ${r.qty}× ${r.item} – ${r.who} (back ${r.end})`).join('\n'); try { await navigator.clipboard.writeText(t); toast('Copied'); } catch (x) { toast('Could not copy'); } },
+    digestsave: async () => {
+      const r = await api('/api/admin', { action: 'digestSave', enabled: $('#dg-on').checked, to: $('#dg-to').value, freq: $('#dg-freq').value, soon: $('#dg-soon').value, tz: $('#dg-tz').value });
+      if (r.ok) { toast('Saved'); loadAdmin(); } else $('#dg-err').textContent = r.error;
+    },
+    digesttest: async () => {
+      $('#dg-err').textContent = '';
+      await A.digestsave(); if ($('#dg-err').textContent) return;
+      const r = await api('/api/admin', { action: 'digestTest' });
+      if (r.ok) toast('Test sent – check your inbox'); else $('#dg-err').textContent = r.error;
+    },
+    retry: () => { bootError = null; render(); boot(); },
     editbooking: e => { const b = S.bookings.find(x => x.id === e.id); if (b) bookingForm(Object.assign({}, b), b); },
     cancel: async e => { if (!confirm('Cancel this booking?')) return; const r = await call('cancelBooking', e.id); if (r.ok) closeDlg(); else toast(r.error); },
     return: e => returnForm(e.id),

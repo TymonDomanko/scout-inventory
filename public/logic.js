@@ -129,6 +129,19 @@
     return res.sort((a, b) => rank[a.level] - rank[b.level]);
   }
 
+  /* ---------- email digest: a plain summary of what needs attention ---------- */
+  function digest(state, today, soonDays, groupName) {
+    const al = alerts(state, today, soonDays), urgent = al.filter(a => a.level !== 'info'), soon = al.filter(a => a.level === 'info');
+    const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const sec = (title, xs) => xs.length ? { title, xs } : null, parts = [sec('Needs action', urgent), sec('Coming up', soon)].filter(Boolean);
+    const name = groupName || 'Scout inventory';
+    const subject = urgent.length ? `${name}: ${urgent.length} thing${urgent.length === 1 ? '' : 's'} need${urgent.length === 1 ? 's' : ''} attention` : soon.length ? `${name}: ${soon.length} coming up` : `${name}: all clear`;
+    const text = [`${name} – inventory summary for ${today}`, ''].concat(parts.length ? parts.flatMap(p => [p.title.toUpperCase()].concat(p.xs.map(a => `• ${a.title}\n  ${a.detail || ''}`.trimEnd()), [''])) : ['Nothing needs attention.', '']).join('\n');
+    const html = `<div style="font-family:system-ui,Arial,sans-serif;max-width:560px;color:#1d2a22"><h2 style="margin:0 0 .2rem">${esc(name)}</h2><div style="color:#66736b;margin-bottom:1rem">Inventory summary for ${esc(today)}</div>` +
+      (parts.length ? parts.map(p => `<h3 style="margin:1rem 0 .3rem;color:${p.title === 'Needs action' ? '#b3261e' : '#1d2a22'}">${p.title}</h3>` + p.xs.map(a => `<div style="margin:.4rem 0;padding:.5rem .7rem;border-left:4px solid ${a.level === 'danger' ? '#b3261e' : a.level === 'warn' ? '#b26a00' : '#2b6cb0'};background:#f5f6f4"><b>${esc(a.title)}</b><div style="color:#66736b;font-size:.9rem">${esc(a.detail || '')}</div></div>`).join('')).join('') : '<p>Nothing needs attention. ✔</p>') + '</div>';
+    return { count: al.length, urgent: urgent.length, subject, text, html };
+  }
+
   /* ---------- operations (mutate state, return {ok, error}) ---------- */
   const log = (s, msg, today) => { s.log.unshift({ t: today, msg, who: s.actor || '' }); if (s.log.length > 500) s.log.length = 500; };
   const nameTaken = (s, name, exceptId) =>
@@ -539,7 +552,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { digest, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };

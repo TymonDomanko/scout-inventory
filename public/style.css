@@ -60,3 +60,7 @@ body.viewer [data-act=newbooking],body.viewer [data-act=massbook],body.viewer [d
 
 header h1{display:flex;align-items:center;gap:.6rem;margin:0}header .logo{height:44px;width:auto;display:block}
 .auth-logo{display:block;margin:0 auto 1rem;height:96px;width:auto;background:#00205b;border-radius:12px;padding:10px}
+
+table.pack{width:100%;border-collapse:collapse}table.pack th,table.pack td{border-bottom:1px solid var(--bd);padding:.35rem .4rem;text-align:left}table.pack td.box{font-size:1.1rem;text-align:center;white-space:nowrap}
+#printarea{display:none}
+@media print{body.printing>*:not(#printarea){display:none!important}body.printing #printarea{display:block;padding:1rem}table.pack td.box{font-size:1.3rem}}
