@@ -262,12 +262,34 @@
     if (Array.isArray(data.needs)) setNeeds(s, it, data.needs);
     return { ok: true, item: it };
   }
+  /* ---------- standard kits: a named list of items and quantities that can be added to a booking in one go ---------- */
+  function saveKit(s, d, today) {
+    s.kits = s.kits || []; const name = cleanName(d.name);
+    if (!name) return { ok: false, error: 'Give the kit a name.' };
+    if (s.kits.some(k => k.id !== d.id && k.name.toLowerCase() === name.toLowerCase())) return { ok: false, error: 'A kit with that name already exists.' };
+    const lines = [];
+    for (const l of d.lines || []) {
+      const it = s.items.find(i => i.id === l.itemId), qty = parseInt(l.qty, 10);
+      if (!it || !(qty > 0) || lines.some(x => x.itemId === it.id)) continue;
+      if (qty > it.total) return { ok: false, error: `${it.name}: the group only owns ${it.total}.` };
+      lines.push({ itemId: it.id, qty });
+    }
+    if (!lines.length) return { ok: false, error: 'Put at least one item in the kit.' };
+    let k = d.id && s.kits.find(x => x.id === d.id);
+    if (!k) { k = { id: uid() }; s.kits.push(k); log(s, `Added kit ${name}`, today); } else log(s, `Edited kit ${name}`, today);
+    k.name = name; k.lines = lines; return { ok: true, id: k.id };
+  }
+  function deleteKit(s, id, today) {
+    const k = (s.kits || []).find(x => x.id === id); if (!k) return { ok: false, error: 'Not found' };
+    s.kits = s.kits.filter(x => x.id !== id); log(s, `Removed kit ${k.name}`, today); return { ok: true };
+  }
   function deleteItem(s, id, today) {
     const it = s.items.find(i => i.id === id); if (!it) return { ok: false, error: 'Not found' };
     if (s.bookings.some(b => b.itemId === id && (b.status === 'booked' || b.status === 'out')))
       return { ok: false, error: 'This item has active bookings. Return or cancel them first.' };
     s.items = s.items.filter(i => i.id !== id);
     s.items.forEach(i => { if (i.needs) i.needs = i.needs.filter(n => n.itemId !== id); });
+    (s.kits || []).forEach(k => { k.lines = k.lines.filter(l => l.itemId !== id); }); s.kits = (s.kits || []).filter(k => k.lines.length); // items leaving a kit; empty kits go
     s.bookings = s.bookings.filter(b => b.itemId !== id);
     log(s, `Deleted ${it.name}`, today); return { ok: true };
   }
@@ -723,7 +745,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { readyWarn, setReadyWarn, parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { saveKit, deleteKit, readyWarn, setReadyWarn, parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     overdueReminder, taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };

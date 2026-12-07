@@ -352,6 +352,7 @@
       <div id="as-box">${assignHtml()}</div>
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
       <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
+      ${(S.kits || []).length ? `<div class="card" style="background:#f7faf8"><label style="margin-top:0">Add a standard kit</label><div class="row"><select id="mb-kit" class="sp">${S.kits.map(k => `<option value="${k.id}">${esc(k.name)}</option>`).join('')}</select><span class="small muted">×</span><input type="number" id="mb-kitn" min="1" max="50" value="1" style="width:70px"><button type="button" data-act="addkit">Add</button></div></div>` : ''}
       <h3>Items</h3><input id="mb-q" type="search" placeholder="Filter items…" style="margin-bottom:.4rem">
       <div id="mb-items" style="max-height:38vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row mbrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code + ' ' + i.category).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''}${alsoTag(i)} <span class="small" data-av="${i.id}"></span></div><input type="number" name="q_${i.id}" min="0" value="0" style="width:80px">${hasStates(i) ? `<div data-mbs="${i.id}" hidden style="flex-basis:100%">${stateRowHtml(i, 'ms_' + i.id + '_', 'mb_' + i.id, 0, L.readyOf(i))}</div>` : ''}</div>`).join('')}</div>
       <div id="mb-extra"></div>
@@ -569,11 +570,30 @@
     b.onclick = async () => { if (!confirm('Delete this?')) return; const r = await call(b.dataset.del, b.dataset.a, ...(b.dataset.b ? [b.dataset.b] : [])); if (r.ok) closeDlg(); else $('#dlg .err').textContent = r.error; };
   }
 
+  /* standard kits */
+  function kitsCard() {
+    const ks = (S.kits || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+    if (!ks.length && !S.items.length) return '';
+    return `<div class="card"><div class="row"><b class="sp">Standard kits</b><button class="sm" data-act="newkit">+ New kit</button></div>
+      ${ks.length ? ks.map(k => `<div class="row small" style="margin-top:.35rem"><span class="sp"><b>${esc(k.name)}</b> <span class="muted">${k.lines.map(l => `${l.qty}× ${esc((item(l.itemId) || {}).name || '?')}`).join(', ')}</span></span><button class="sm" data-act="editkit" data-id="${k.id}">Edit</button></div>`).join('') : '<div class="small muted" style="margin-top:.3rem">A kit is a ready-made list, e.g. "Patrol camp kit: 2 tents, 1 stove, 1 gas bottle". Add one to a mass booking in a single click.</div>'}</div>`;
+  }
+  function kitForm(id) {
+    if (!S.items.length) return toast('Add an item first.');
+    const k = id ? (S.kits || []).find(x => x.id === id) : { lines: [] }, has = {}; (k.lines || []).forEach(l => { has[l.itemId] = l.qty; });
+    dialog(`<h2>${id ? 'Edit kit' : 'New kit'}</h2><form><label>Kit name</label><input name="name" value="${esc(k.name)}" placeholder="e.g. Patrol camp kit" required>
+      <label>How many of each item is in one kit</label><input id="kit-q" type="search" placeholder="Filter items…" style="margin-bottom:.4rem">
+      <div style="max-height:42vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row kitrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''}</div><input type="number" name="k_${i.id}" min="0" max="${i.total}" value="${has[i.id] || 0}" style="width:80px"></div>`).join('')}</div>
+      <div class="err"></div><div class="row">${id ? delBtn('deleteKit', `data-a="${id}"`) : ''}<span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`,
+      d => call('saveKit', { id, name: d.name, lines: Object.keys(d).filter(x => x.startsWith('k_') && parseInt(d[x], 10) > 0).map(x => ({ itemId: x.slice(2), qty: parseInt(d[x], 10) })) }));
+    bindDel();
+    $('#dlg form').addEventListener('input', e => { if (e.target.id === 'kit-q') { const q = e.target.value.toLowerCase(); document.querySelectorAll('#dlg .kitrow').forEach(r => r.style.display = r.dataset.n.includes(q) ? '' : 'none'); } });
+  }
   /* items */
   function items() {
     const t = todayStr(), qq = q.toLowerCase();
     const xs = S.items.filter(i => !qq || (i.name + ' ' + i.code + ' ' + i.category + ' ' + i.location).toLowerCase().includes(qq)).sort((a, b) => a.name.localeCompare(b.name));
     return `<div class="row"><h2 class="sp">Items</h2><button data-act="allqr">🏷 QR labels</button><button class="pri" data-act="additem">+ Add item</button></div>
+    ${kitsCard()}
     <input id="q" placeholder="Search name, code, category, location…" value="${esc(q)}" style="margin-bottom:.5rem">
     ${xs.map(i => { const s = L.stock(i, S.bookings, t), p = n => (n / i.total * 100).toFixed(1) + '%';
       return `<div class="card row" data-act="item" data-id="${i.id}" style="cursor:pointer"><div class="sp"><b>${esc(i.name)}</b> ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}${i.checklistRequired ? ' <span class="tag amb">✔ checklist required</span>' : ''}${alsoTag(i)}${i.category ? ` <span class="muted small">${esc(i.category)}</span>` : ''}
@@ -942,6 +962,13 @@
     editbooking: e => { const b = S.bookings.find(x => x.id === e.id); if (b) bookingForm(Object.assign({}, b), b); },
     cancel: async e => { if (!confirm('Cancel this booking?')) return; const r = await call('cancelBooking', e.id); if (r.ok) closeDlg(); else toast(r.error); },
     return: e => returnForm(e.id),
+    newkit: () => kitForm(), editkit: e => kitForm(e.id),
+    addkit: () => {
+      const k = (S.kits || []).find(x => x.id === $('#mb-kit').value), m = Math.max(1, parseInt($('#mb-kitn').value, 10) || 1); if (!k) return;
+      const short = [];
+      for (const l of k.lines) { const inp = $(`#dlg [name="q_${l.itemId}"]`); if (!inp) continue; const want = (parseInt(inp.value, 10) || 0) + l.qty * m; inp.value = want; inp.dispatchEvent(new Event('input', { bubbles: true })); if ((parseInt(inp.value, 10) || 0) < want) short.push(item(l.itemId).name); }
+      toast(short.length ? `Added, but not enough free of: ${short.join(', ')}` : `Added ${m > 1 ? m + ' × ' : ''}${k.name}`);
+    },
     additem: () => itemForm(), edititem: e => itemForm(e.id), item: e => itemDetail(e.id),
     addtask: e => taskForm(e.id), issue: e => issueForm(e.id),
     taskdone: e => textPrompt('Mark task done', 'Notes (optional)', async n => { const r = await call('completeTask', e.item, e.id, n); if (r.ok) toast('Logged – next due date reset'); return r; }),

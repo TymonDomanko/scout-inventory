@@ -138,3 +138,7 @@ Bookings that bring other items along (BBQ → gas bottle) ask for the companion
 Items with states can still be booked up to the full number that exist. Within 14 days of a booking starting, if there aren't enough *ready* units in store to cover it (counting earlier bookings first), an alert says how many more are needed ("Gas bottle: 4 more ready needed for Owls"). It's a blue heads-up from two weeks out and becomes a "needs action" warning from a week out, which also puts it in the email summary. Refill or repair some and use Change state; the alert clears by itself.
 
 The two windows (14 and 7 days by default) can be changed by admins under Settings → Ready-stock warnings.
+
+## Standard kits
+
+On the Items tab, **+ New kit** makes a named list of items and quantities (e.g. "Patrol camp kit": 2 tents, 1 stove, 1 gas bottle). In a **Mass booking**, pick a kit, choose how many (× 2 for two patrols' worth) and press **Add**. It fills in the quantities, which you can still adjust before booking. Anything that isn't free for those dates is capped at what's available and you're told which items fell short. Items that bring others along (like a BBQ's gas bottle) still do. Leaders and admins can create, edit and delete kits, and deleting an item removes it from any kit.
