@@ -147,6 +147,12 @@
   const nameTaken = (s, name, exceptId) =>
     s.items.some(i => i.id !== exceptId && i.name.trim().toLowerCase() === name.trim().toLowerCase());
 
+  // "Full, Partial, Empty": states each returned unit must be put into (optional, per item)
+  function parseStates(v) {
+    const arr = Array.isArray(v) ? v : String(v || '').split(/[\n,;]+/), out = [];
+    for (const x of arr) { const t = String(x).trim().slice(0, 20); if (t && !out.some(o => o.toLowerCase() === t.toLowerCase())) out.push(t); }
+    return out.slice(0, 8);
+  }
   const checklistLines = it => String((it && it.checklist) || '').split('\n').map(x => x.trim()).filter(Boolean);
   function saveItem(s, data, today) {
     const name = (data.name || '').trim();
@@ -160,7 +166,7 @@
     if (!it) { it = { id: uid(), issues: [], tasks: [], history: [] }; s.items.push(it); log(s, `Added ${name} (×${total})`, today); }
     Object.assign(it, { name, code: (data.code || '').trim(), category: (data.category || '').trim(),
       location: (data.location || '').trim(), total, minLevel: parseInt(data.minLevel, 10) || 0,
-      checklist: (data.checklist || '').trim(), checklistRequired: required, tracked: data.tracked === true || data.tracked === 'on', notes: (data.notes || '').trim() });
+      checklist: (data.checklist || '').trim(), checklistRequired: required, tracked: data.tracked === true || data.tracked === 'on', returnStates: parseStates(data.returnStates), notes: (data.notes || '').trim() });
     if (data.bundle) { it.bundle = String(data.bundle).trim().replace(/\s+/g, ' ').slice(0, 40); migrateBundles(s); } // old-style input
     if (Array.isArray(data.needs)) setNeeds(s, it, data.needs);
     return { ok: true, item: it };
@@ -510,13 +516,21 @@
     const badTotal = bad.reduce((a, d) => a + parseInt(d.qty, 10), 0);
     if (badTotal > qty) return { ok: false, error: 'More damaged items than items returned.' };
     if (failed.length && !badTotal) return { ok: false, error: `"${failed[0]}" failed on ${it.name} – say how many units are affected so they go on the maintenance list.` };
+    // return states (e.g. Full / Partial / Empty): every unit coming back is put in exactly one
+    const names = it.returnStates || [], sts = {};
+    if (names.length) {
+      const given = r.states || {}; let sum = 0;
+      for (const nm of names) { const c = Math.max(0, parseInt(given[nm], 10) || 0); if (c) sts[nm] = c; sum += c; }
+      if (sum !== qty) return { ok: false, error: `Say the state of each of the ${qty} coming back (${names.join(' / ')}) – ${sum} of ${qty} given.` };
+    }
     b.returned = (b.returned || 0) + qty;
     if (b.returned >= b.qty) { b.status = 'returned'; b.returnedAt = today; }
     bad.forEach((d, i) => it.issues.push({ id: uid(), qty: parseInt(d.qty, 10),
       note: [i === 0 && failed.length ? 'Failed: ' + failed.join(', ') : '', (d.note || '').trim()].filter(Boolean).join(' – '),
       date: today, bookingId: b.id, by: b.borrower, resolved: false }));
+    if (names.length) (b.stateLog = b.stateLog || []).push({ date: today, qty, states: sts });
     if (res.some(Boolean)) (b.checkLog = b.checkLog || []).push({ date: today, qty, results: lines.map((l, i) => ({ line: l, result: res[i] })) });
-    log(s, `${b.borrower} returned ${qty}× ${it.name}` + (badTotal ? ` (${badTotal} need maintenance)` : '') +
+    log(s, `${b.borrower} returned ${qty}× ${it.name}` + (names.length ? ' (' + Object.entries(sts).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : '') + (badTotal ? ` (${badTotal} need maintenance)` : '') +
       (b.status === 'out' ? ` – ${b.qty - b.returned} still out` : ''), today);
     return { ok: true, flagged: badTotal };
   }
@@ -583,7 +597,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { parseStates, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };

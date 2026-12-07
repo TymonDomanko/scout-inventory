@@ -109,3 +109,6 @@ Tick **Track each one individually** on an item (item form). It stays one item �
 - If it isn't booked, the page offers **+ Book it**.
 - Mass returns and normal returns still work by quantity; scanning is optional extra detail.
 Labels print as a grid; the QR codes are made in the browser (no internet needed) and contain only the web address and the item/number.
+
+## Return states (e.g. gas bottles: Full / Partial / Empty)
+On an item's form, **Return states** takes a comma-separated list such as `Full, Partial, Empty`. From then on, whenever that item is returned – one at a time or in a **mass return** – you must say what state each returning unit is in: boxes for each state that add up to the number coming back (e.g. 6 returned = 2 Full + 2 Partial + 2 Empty), with **All Full / All Partial / All Empty** buttons for the common case and a live "x of y assigned". A return that doesn't add up is refused and nothing is saved. The result shows on the booking, in the activity log, and under **How it came back** on the item. Items with no states listed are unaffected. A booking returned in several goes records each go.
