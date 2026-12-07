@@ -114,7 +114,7 @@ async function applyOp(env, user, op, args, today) {
 }
 
 /* ---------- email digest (daily cron; sent through Resend) ---------- */
-const DIGEST_DEFAULT = { enabled: false, to: [], freq: 'daily', soon: 7, tz: 'Australia/Sydney', lastSent: '' };
+const DIGEST_DEFAULT = { enabled: false, to: [], freq: 'daily', soon: 7, tz: 'Australia/Sydney', lastSent: '', overdue: true, every: 2 };
 const getDigest = async env => {
   const r = await env.DB.prepare("SELECT value FROM meta WHERE key='digest'").first();
   return Object.assign({}, DIGEST_DEFAULT, r ? JSON.parse(r.value) : {});
@@ -150,6 +150,25 @@ async function runDigest(env, force) {
   const r = await sendEmail(env, cfg.to, (force ? '[Test] ' : '') + d.subject, d.text, d.html);
   if (r.ok && !force) { cfg.lastSent = today; await putDigest(env, cfg); }
   return Object.assign(r, { count: d.count });
+}
+
+// Overdue return reminders: runs on the daily cron, separate from the summary, and repeats every `every` days per booking.
+async function runOverdue(env) {
+  const cfg = await getDigest(env);
+  if (!cfg.enabled || !cfg.overdue || !cfg.to.length) return { ok: true, skipped: 'off' };
+  const today = localToday(cfg.tz);
+  const state = JSON.parse((await env.DB.prepare('SELECT json FROM state WHERE id=1').first()).json);
+  L.migrateBundles(state);
+  const row = await env.DB.prepare("SELECT value FROM meta WHERE key='reminded'").first(), reminded = row ? JSON.parse(row.value) : {};
+  const m = L.overdueReminder(state, today, reminded, cfg.every, await group(env));
+  if (!m) return { ok: true, skipped: 'nothing overdue' };
+  const r = await sendEmail(env, cfg.to, m.subject, m.text, m.html);
+  if (r.ok) {
+    const live = {}; for (const b of state.bookings) if (b.status === 'out' && reminded[b.id]) live[b.id] = reminded[b.id]; // forget returned ones
+    for (const id of m.ids) live[id] = today;
+    await env.DB.prepare("INSERT OR REPLACE INTO meta (key,value) VALUES ('reminded',?)").bind(JSON.stringify(live)).run();
+  }
+  return Object.assign(r, { count: m.count });
 }
 
 async function admin(env, user, body, url) {
@@ -192,7 +211,7 @@ async function admin(env, user, body, url) {
       const soon = Math.min(60, Math.max(1, parseInt(body.soon, 10) || 7)), tz = String(body.tz || 'Australia/Sydney');
       if (!validTz(tz)) return fail('Unknown time zone.');
       const old = await getDigest(env);
-      await putDigest(env, { enabled: !!body.enabled, to, freq: body.freq, soon, tz, lastSent: old.lastSent });
+      await putDigest(env, { enabled: !!body.enabled, to, freq: body.freq, soon, tz, lastSent: old.lastSent, overdue: body.overdue !== false, every: Math.min(14, Math.max(1, parseInt(body.every, 10) || 2)) });
       return json({ ok: true });
     }
     case 'digestTest': { const r = await runDigest(env, true); return json(r.ok ? r : { ok: false, error: r.error }); }
@@ -279,5 +298,5 @@ export default {
       return fail('Server error.', 500);
     }
   },
-  async scheduled(event, env, ctx) { ctx.waitUntil(runDigest(env, false).catch(e => console.error('digest', e))); },
+  async scheduled(event, env, ctx) { ctx.waitUntil(runDigest(env, false).catch(e => console.error('digest', e)).then(() => runOverdue(env)).catch(e => console.error('overdue', e))); },
 };

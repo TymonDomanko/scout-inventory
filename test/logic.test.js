@@ -487,4 +487,18 @@ t('cancelling: owner or admin only', () => {
   s.actor = 'Sam'; const c = L.createBooking(s, { itemId: tents.id, qty: 1, start: '2026-12-10', end: '2026-12-12', borrower: 'Cubs' }, T).booking;
   s.actor = 'Alex'; s.actorRole = 'admin'; assert(L.cancelBooking(s, c.id, T).ok);
 });
+t('low stock counts only ready units; overdue reminders repeat every N days', () => {
+  const { s } = mk();
+  const gas = L.saveItem(s, { name: 'Gas', total: 6, minLevel: 3, returnStates: 'Full, Empty', readyStates: 'Full' }, T).item;
+  assert(!L.alerts(s, T, 7).some(a => a.type === 'low' && a.itemId === gas.id)); // 6 unrecorded = ready
+  assert(L.setLevels(s, gas.id, { Full: 2, Empty: 4 }, T).ok);
+  const a = L.alerts(s, T, 7).find(x => x.type === 'low' && x.itemId === gas.id);
+  assert(a && /2 ready/.test(a.detail));
+  const b = L.createBooking(s, { itemId: gas.id, qty: 1, start: '2026-12-01', end: '2026-12-02', borrower: 'Owls' }, '2026-12-01').booking;
+  assert(L.checkOut(s, b.id, { Full: 1 }, '2026-12-01').ok);
+  assert.strictEqual(L.overdueReminder(s, '2026-12-02', {}, 2), null); // not late yet
+  const m = L.overdueReminder(s, '2026-12-04', {}, 2, 'Scouts'); assert(m && m.ids[0] === b.id && /Owls/.test(m.text) && /1 overdue/.test(m.subject));
+  assert.strictEqual(L.overdueReminder(s, '2026-12-05', { [b.id]: '2026-12-04' }, 2), null); // reminded yesterday
+  assert(L.overdueReminder(s, '2026-12-06', { [b.id]: '2026-12-04' }, 2)); // two days on
+});
 console.log(n + ' tests passed');

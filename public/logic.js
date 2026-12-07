@@ -127,9 +127,10 @@
         title: `${m.item.name}: ${m.task.name} due soon`, detail: `Due ${m.due}` });
     }
     for (const it of state.items) {
-      const s = stock(it, bks, today);
-      if (it.minLevel && s.inStore < it.minLevel) res.push({ level: 'warn', type: 'low', itemId: it.id,
-        title: `Low stock: ${it.name}`, detail: `${s.inStore} in store, minimum is ${it.minLevel}` });
+      const s = stock(it, bks, today), st = (it.returnStates || []).length > 0;
+      const have = st ? levelsInStore(state, it, today).ready : s.inStore; // items with states: only units ready to go straight out count
+      if (it.minLevel && have < it.minLevel) res.push({ level: 'warn', type: 'low', itemId: it.id,
+        title: `Low stock: ${it.name}`, detail: st ? `${have} ready to go out (${s.inStore} in store), minimum is ${it.minLevel}` : `${s.inStore} in store, minimum is ${it.minLevel}` });
     }
     const rank = { danger: 0, warn: 1, info: 2 };
     return res.sort((a, b) => rank[a.level] - rank[b.level]);
@@ -146,6 +147,23 @@
     const html = `<div style="font-family:system-ui,Arial,sans-serif;max-width:560px;color:#1d2a22"><h2 style="margin:0 0 .2rem">${esc(name)}</h2><div style="color:#66736b;margin-bottom:1rem">Inventory summary for ${esc(today)}</div>` +
       (parts.length ? parts.map(p => `<h3 style="margin:1rem 0 .3rem;color:${p.title === 'Needs action' ? '#b3261e' : '#1d2a22'}">${p.title}</h3>` + p.xs.map(a => `<div style="margin:.4rem 0;padding:.5rem .7rem;border-left:4px solid ${a.level === 'danger' ? '#b3261e' : a.level === 'warn' ? '#b26a00' : '#2b6cb0'};background:#f5f6f4"><b>${esc(a.title)}</b><div style="color:#66736b;font-size:.9rem">${esc(a.detail || '')}</div></div>`).join('')).join('') : '<p>Nothing needs attention. ✔</p>') + '</div>';
     return { count: al.length, urgent: urgent.length, subject, text, html };
+  }
+
+  // Overdue reminder: bookings still out past their return date that haven't been nagged about in the last `every` days.
+  // reminded = { bookingId: 'YYYY-MM-DD' last reminder }. Returns null when there is nothing to send.
+  function overdueReminder(state, today, reminded, every, groupName) {
+    reminded = reminded || {}; every = Math.max(1, parseInt(every, 10) || 2);
+    const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const rows = state.bookings.filter(b => b.status === 'out' && b.end < today && (!reminded[b.id] || diffDays(reminded[b.id], today) >= every)).map(b => {
+      const it = state.items.find(i => i.id === b.itemId); if (!it) return null;
+      const left = b.qty - (b.returned || 0), late = diffDays(b.end, today);
+      return { id: b.id, line: `${left}× ${it.name} – ${b.borrower}${b.purpose ? ' (' + b.purpose + ')' : ''} – due back ${b.end}, ${late} day${late === 1 ? '' : 's'} late` };
+    }).filter(Boolean);
+    if (!rows.length) return null;
+    const name = groupName || 'Scout inventory', n = rows.length;
+    return { ids: rows.map(r => r.id), count: n, subject: `${name}: ${n} overdue return${n === 1 ? '' : 's'}`,
+      text: [`${name} – these have not come back yet:`, ''].concat(rows.map(r => '• ' + r.line), ['', 'Mark them returned in the app once they are back.']).join('\n'),
+      html: `<div style="font-family:system-ui,Arial,sans-serif;max-width:560px;color:#1d2a22"><h2 style="margin:0 0 .5rem">${esc(name)}</h2><p>These have not come back yet:</p>` + rows.map(r => `<div style="margin:.4rem 0;padding:.5rem .7rem;border-left:4px solid #b3261e;background:#f5f6f4">${esc(r.line)}</div>`).join('') + '<p style="color:#66736b">Mark them returned in the app once they are back.</p></div>' };
   }
 
   /* ---------- operations (mutate state, return {ok, error}) ---------- */
@@ -683,7 +701,7 @@
   }
 
   const api = { parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
-    taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
+    overdueReminder, taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ScoutLogic = api;
