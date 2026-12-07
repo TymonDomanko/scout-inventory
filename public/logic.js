@@ -277,7 +277,7 @@
     if (!lines.length) return { ok: false, error: 'Put at least one item in the kit.' };
     let k = d.id && s.kits.find(x => x.id === d.id);
     if (!k) { k = { id: uid() }; s.kits.push(k); log(s, `Added kit ${name}`, today); } else log(s, `Edited kit ${name}`, today);
-    k.name = name; k.lines = lines; return { ok: true, id: k.id };
+    k.name = name; k.note = String(d.note || '').trim().slice(0, 200); k.lines = lines; return { ok: true, id: k.id };
   }
   function deleteKit(s, id, today) {
     const k = (s.kits || []).find(x => x.id === id); if (!k) return { ok: false, error: 'Not found' };

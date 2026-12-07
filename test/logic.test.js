@@ -530,6 +530,7 @@ t('standard kits: named lists of items and quantities', () => {
   assert(r.ok && s.kits[0].lines.length === 2);
   assert(!L.saveKit(s, { name: 'patrol CAMP', lines: [{ itemId: gas.id, qty: 1 }] }, T).ok); // names are unique
   assert(L.saveKit(s, { id: r.id, name: 'Patrol camp', lines: [{ itemId: gas.id, qty: 2 }] }, T).ok && s.kits.length === 1 && s.kits[0].lines[0].qty === 2);
+  assert(L.saveKit(s, { id: r.id, name: 'Patrol camp', note: 'Per patrol', lines: [{ itemId: gas.id, qty: 2 }] }, T).ok && s.kits[0].note === 'Per patrol');
   assert(L.deleteItem(s, gas.id, T).ok && s.kits.length === 0); // an emptied kit goes away
   const k2 = L.saveKit(s, { name: 'Tents', lines: [{ itemId: tents.id, qty: 1 }] }, T).id;
   assert(L.deleteKit(s, k2, T).ok && !L.deleteKit(s, k2, T).ok);
