@@ -476,4 +476,15 @@ t('ready states, moving units between states, and what a booking brings along (B
   r = L.createBooking(s, { itemId: bbq.id, qty: 1, start: T, end: T, borrower: 'Hawks', checkOut: true, extraStates: { [key]: { Full: 1 } } }, T);
   assert(r.ok && r.bookings.length === 2 && r.bookings.every(x => x.status === 'out') && r.bookings.find(x => x.itemId === gas.id).pickup.Full === 1);
 });
+t('cancelling: owner or admin only', () => {
+  const { s, tents } = mk();
+  s.actor = 'Sam'; s.actorRole = 'leader';
+  const b = L.createBooking(s, { itemId: tents.id, qty: 1, start: '2026-12-10', end: '2026-12-12', borrower: 'Beavers' }, T).booking;
+  s.actor = 'Alex';
+  const r = L.cancelBooking(s, b.id, T); assert(!r.ok && /you made/.test(r.error));
+  s.actor = 'Sam'; assert(L.cancelBooking(s, b.id, T).ok);
+  s.actor = 'Alex'; s.actorRole = 'leader';
+  s.actor = 'Sam'; const c = L.createBooking(s, { itemId: tents.id, qty: 1, start: '2026-12-10', end: '2026-12-12', borrower: 'Cubs' }, T).booking;
+  s.actor = 'Alex'; s.actorRole = 'admin'; assert(L.cancelBooking(s, c.id, T).ok);
+});
 console.log(n + ' tests passed');

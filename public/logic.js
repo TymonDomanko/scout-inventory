@@ -474,6 +474,8 @@
   function cancelBooking(s, id, today) {
     const b = s.bookings.find(x => x.id === id);
     if (!b || b.status !== 'booked') return { ok: false, error: 'Only bookings not yet collected can be cancelled.' };
+    if (s.actorRole && s.actorRole !== 'admin' && !(b.createdBy && b.createdBy === s.actor))
+      return { ok: false, error: 'You can only cancel bookings you made. Ask an admin to cancel this one.' };
     const all = b.bundleGroup ? s.bookings.filter(x => x.bundleGroup === b.bundleGroup && x.status === 'booked') : [b]; // its bundle partners go too
     all.forEach(x => { x.status = 'cancelled'; });
     log(s, `Cancelled booking for ${b.borrower}` + (all.length > 1 ? ` (${all.length} bundled items)` : ''), today); return { ok: true, count: all.length };

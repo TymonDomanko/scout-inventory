@@ -115,10 +115,10 @@
   function alertHtml(a) {
     const b = a.bookingId && S.bookings.find(x => x.id === a.bookingId);
     let btn = '';
-    if (b && a.type === 'bookedSoon' && b.status === 'booked') btn = `<button class="sm pri" data-act="checkout" data-id="${b.id}">Check out</button><button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`;
+    if (b && a.type === 'bookedSoon' && b.status === 'booked') btn = `<button class="sm pri" data-act="checkout" data-id="${b.id}">Check out</button>${canEdit(b)?`<button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`:''}`;
     else if (b && (a.type === 'overdue' || a.type === 'returnSoon')) btn = `<button class="sm pri" data-act="return" data-id="${b.id}">Return</button>`;
-    else if (b && a.type === 'missed') btn = `<button class="sm" data-act="checkout" data-id="${b.id}">Check out</button><button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`;
-    else if (a.type === 'shortfall' && b) btn = `<button class="sm" data-act="cancel" data-id="${b.id}">Cancel booking</button>`;
+    else if (b && a.type === 'missed') btn = `<button class="sm" data-act="checkout" data-id="${b.id}">Check out</button>${canEdit(b)?`<button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`:''}`;
+    else if (a.type === 'shortfall' && b) btn = `${canEdit(b)?`<button class="sm" data-act="cancel" data-id="${b.id}">Cancel booking</button>`:''}`;
     else if (a.itemId && (a.type === 'issue' || a.type === 'taskOverdue' || a.type === 'taskDue')) btn = `<button class="sm" data-act="nav" data-v="maint">Maintenance</button>`;
     else if (a.itemId) btn = `<button class="sm" data-act="item" data-id="${a.itemId}">View</button>`;
     return `<div class="alert ${a.level}"><div class="sp"><div class="t">${esc(a.title)}</div><div class="d">${esc(a.detail)}</div></div>${btn}</div>`;
@@ -203,7 +203,7 @@
   function bookingCard(b) {
     const it = item(b.itemId) || { name: '(deleted)' };
     const left = b.qty - (b.returned || 0);
-    const btns = b.status === 'booked' ? `<button class="sm pri" data-act="checkout" data-id="${b.id}">Check out</button><button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`
+    const btns = b.status === 'booked' ? `<button class="sm pri" data-act="checkout" data-id="${b.id}">Check out</button>${canEdit(b)?`<button class="sm" data-act="cancel" data-id="${b.id}">Cancel</button>`:''}`
       : b.status === 'out' ? `<button class="sm pri" data-act="return" data-id="${b.id}">Return</button>` : '';
     const edt = canEdit(b) ? `<button class="sm" data-act="editbooking" data-id="${b.id}">✎ Edit</button>` : '';
     return `<div class="card row"><div class="sp"><b>${b.qty}× ${esc(it.name)}</b> ${bookingStatus(b)}${b.status === 'out' && b.returned ? ` <span class="tag amb">${left} still out</span>` : ''}
