@@ -153,6 +153,27 @@
     for (const x of arr) { const t = String(x).trim().slice(0, 20); if (t && !out.some(o => o.toLowerCase() === t.toLowerCase())) out.push(t); }
     return out.slice(0, 8);
   }
+  // Check a { state: count } answer adds up to qty. Returns { ok, sts } with only the non-zero counts.
+  function readStateCounts(it, given, qty, verb) {
+    const names = it.returnStates || [], sts = {}; let sum = 0; given = given || {};
+    for (const nm of names) { const c = Math.max(0, parseInt(given[nm], 10) || 0); if (c) sts[nm] = c; sum += c; }
+    if (sum !== qty) return { ok: false, error: `Say the state of each of the ${qty} ${verb} (${names.join(' / ')}) – ${sum} of ${qty} given.` };
+    return { ok: true, sts };
+  }
+  // Running tally of what state the units sitting in store are in (units never recorded show as "not recorded").
+  function levelsInStore(s, it, today) {
+    const names = it.returnStates || [], inStore = stock(it, s.bookings, today).inStore, out = {}; let left = inStore;
+    for (const nm of names) { const c = Math.min(left, Math.max(0, parseInt((it.levels || {})[nm], 10) || 0)); if (c) out[nm] = c; left -= c; }
+    return { counts: out, unrecorded: left, inStore };
+  }
+  function setLevels(s, itemId, levels, today) {
+    const it = s.items.find(i => i.id === itemId); if (!it || !(it.returnStates || []).length) return { ok: false, error: 'That item has no states.' };
+    const lv = {}; let sum = 0;
+    for (const nm of it.returnStates) { const c = Math.max(0, parseInt((levels || {})[nm], 10) || 0); if (c) lv[nm] = c; sum += c; }
+    const inStore = stock(it, s.bookings, today).inStore;
+    if (sum > inStore) return { ok: false, error: `Only ${inStore} ${it.name} in store, but ${sum} counted.` };
+    it.levels = lv; log(s, `Counted ${it.name} in store: ${Object.entries(lv).map(([k, v]) => `${v} ${k}`).join(', ') || 'none recorded'}`, today); return { ok: true };
+  }
   const checklistLines = it => String((it && it.checklist) || '').split('\n').map(x => x.trim()).filter(Boolean);
   function saveItem(s, data, today) {
     const name = (data.name || '').trim();
@@ -205,12 +226,13 @@
       if (d.start > today) return { ok: false, error: "Check out now only works when the booking starts today or earlier. Untick it, or change the start date." };
       const st = stock(it, s.bookings, today);
       if (st.inStore < qty) return { ok: false, error: `Only ${st.inStore} ${it.name} in store right now (others are out or need repair), so it can't be checked out.` };
+      if ((it.returnStates || []).length) { const r = readStateCounts(it, d.states, qty, 'being taken'); if (!r.ok) return r; }
     }
     const b = { id: uid(), itemId: it.id, qty, start: d.start, end: d.end, borrower, assign,
       purpose: (d.purpose || '').trim(), status: 'booked', returned: 0, created: today, createdBy: s.actor || '' };
     s.bookings.push(b);
     log(s, `Booked ${qty}× ${it.name} for ${b.borrower} (${b.start} → ${b.end})`, today);
-    if (d.checkOut) checkOut(s, b.id, today);
+    if (d.checkOut) { const r = checkOut(s, b.id, d.states || null, today); if (!r.ok) { s.bookings.pop(); return r; } }
     return { ok: true, booking: b };
   }
   /* ---------- patrols & events ---------- */
@@ -367,7 +389,7 @@
   function createBooking(s, d, today) {
     const it = s.items.find(i => i.id === d.itemId), qty = parseInt(d.qty, 10);
     if (!it || !needsOf(s, it).length || !(qty >= 1)) return createBookingRaw(s, d, today);
-    const r = createBookings(s, Object.assign({}, d, { lines: [{ itemId: it.id, qty }] }), today);
+    const r = createBookings(s, Object.assign({}, d, { lines: [{ itemId: it.id, qty, states: d.states }] }), today);
     return r.ok ? { ok: true, booking: r.bookings.find(b => b.itemId === it.id), bookings: r.bookings } : r;
   }
 
@@ -378,7 +400,7 @@
     for (const l of (d.lines || []).slice(0, 80)) {
       const q = parseInt(l.qty, 10); if (!(q >= 1)) continue;
       const ex = lines.find(x => x.itemId === l.itemId);
-      if (ex) ex.qty += q; else lines.push({ itemId: l.itemId, qty: q });
+      if (ex) { ex.qty += q; if (l.states) { ex.states = ex.states || {}; Object.entries(l.states).forEach(([k, v]) => { ex.states[k] = (parseInt(ex.states[k], 10) || 0) + (parseInt(v, 10) || 0); }); } } else lines.push({ itemId: l.itemId, qty: q, states: l.states });
     }
     if (!lines.length) return { ok: false, error: 'Choose at least one item.' };
     const explicit = lines.map(l => Object.assign({}, l)), extra = []; // extra = items brought along automatically
@@ -395,7 +417,7 @@
       }
     }
     const all = explicit.concat(extra);
-    const make = (st, l) => createBookingRaw(st, { itemId: l.itemId, qty: l.qty, start: d.start, end: d.end, borrower: d.borrower, assign: d.assign, purpose: d.purpose, checkOut: d.checkOut }, today);
+    const make = (st, l) => createBookingRaw(st, { itemId: l.itemId, qty: l.qty, states: l.states, start: d.start, end: d.end, borrower: d.borrower, assign: d.assign, purpose: d.purpose, checkOut: d.checkOut }, today);
     const trial = JSON.parse(JSON.stringify(s));
     for (const l of all) {
       const r = make(trial, l);
@@ -467,25 +489,35 @@
     Object.keys(s).forEach(k => delete s[k]); Object.assign(s, trial); // the trial copy is the new state
     return r;
   }
-  function checkOut(s, id, today) {
+  // states = { Full: 2, Empty: 1 }: what condition the units are in as they leave (needed for items with return states)
+  function checkOut(s, id, states, today) {
+    if (today === undefined && typeof states === 'string') { today = states; states = null; } // older callers: (s, id, today)
     const b = s.bookings.find(x => x.id === id);
     if (!b || b.status !== 'booked') return { ok: false, error: 'Booking is not waiting for collection.' };
     const it = s.items.find(i => i.id === b.itemId);
     const st = stock(it, s.bookings, today);
     if (st.inStore < b.qty) return { ok: false, error: `Only ${st.inStore} ${it.name} in store right now (others are out or need repair).` };
+    let sts = null;
+    if ((it.returnStates || []).length) {
+      const r = readStateCounts(it, states, b.qty, 'being taken'); if (!r.ok) return r; sts = r.sts;
+      const lv = Object.assign({}, it.levels || {}); Object.entries(sts).forEach(([k, v]) => { lv[k] = Math.max(0, (parseInt(lv[k], 10) || 0) - v); }); it.levels = lv; // those leave the tally
+      b.pickup = sts;
+    }
     b.status = 'out'; b.outAt = today; b.returned = 0;
-    log(s, `${b.borrower} took ${b.qty}× ${it.name}`, today); return { ok: true };
+    log(s, `${b.borrower} took ${b.qty}× ${it.name}` + (sts ? ' (' + Object.entries(sts).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : ''), today); return { ok: true };
   }
   const clone = s => JSON.parse(JSON.stringify(s));
   const who = (s, id) => { const b = s.bookings.find(x => x.id === id), it = b && s.items.find(i => i.id === b.itemId); return it ? `${it.name} for ${b.borrower}` : 'Booking'; };
   // Check out several bookings at once. All-or-nothing.
-  function checkOutMany(s, ids, today) {
-    ids = [...new Set(ids || [])].slice(0, 200);
-    if (!ids.length) return { ok: false, error: 'Choose at least one booking.' };
+  // entries: booking ids, or { id, states } when the item has return states
+  function checkOutMany(s, entries, today) {
+    const seen = new Set(), list = [];
+    for (const e of (entries || []).slice(0, 200)) { const o = typeof e === 'string' ? { id: e } : e; if (o && !seen.has(o.id)) { seen.add(o.id); list.push(o); } }
+    if (!list.length) return { ok: false, error: 'Choose at least one booking.' };
     const trial = clone(s);
-    for (const id of ids) { const r = checkOut(trial, id, today); if (!r.ok) return { ok: false, error: `${who(s, id)}: ${r.error}` }; }
-    for (const id of ids) checkOut(s, id, today);
-    return { ok: true, count: ids.length };
+    for (const e of list) { const r = checkOut(trial, e.id, e.states || null, today); if (!r.ok) return { ok: false, error: `${who(s, e.id)}: ${r.error}` }; }
+    for (const e of list) checkOut(s, e.id, e.states || null, today);
+    return { ok: true, count: list.length };
   }
   // entries = [{ id, qty, damaged: [{qty, note}] }]. All-or-nothing.
   function returnMany(s, entries, today) {
@@ -528,7 +560,7 @@
     bad.forEach((d, i) => it.issues.push({ id: uid(), qty: parseInt(d.qty, 10),
       note: [i === 0 && failed.length ? 'Failed: ' + failed.join(', ') : '', (d.note || '').trim()].filter(Boolean).join(' – '),
       date: today, bookingId: b.id, by: b.borrower, resolved: false }));
-    if (names.length) (b.stateLog = b.stateLog || []).push({ date: today, qty, states: sts });
+    if (names.length) { (b.stateLog = b.stateLog || []).push({ date: today, qty, states: sts }); const lv = Object.assign({}, it.levels || {}); Object.entries(sts).forEach(([k, v]) => { lv[k] = (parseInt(lv[k], 10) || 0) + v; }); it.levels = lv; }
     if (res.some(Boolean)) (b.checkLog = b.checkLog || []).push({ date: today, qty, results: lines.map((l, i) => ({ line: l, result: res[i] })) });
     log(s, `${b.borrower} returned ${qty}× ${it.name}` + (names.length ? ' (' + Object.entries(sts).map(([k, v]) => `${v} ${k}`).join(', ') + ')' : '') + (badTotal ? ` (${badTotal} need maintenance)` : '') +
       (b.status === 'out' ? ` – ${b.qty - b.returned} still out` : ''), today);
@@ -558,7 +590,8 @@
     log(s, `Issue reported: ${unitName(it, n)} – ${note}`, today); return { ok: true };
   }
   // Scan a unit's QR code to check it out for a booking (checks the booking out first if it is still waiting) or add it to one already out.
-  function scanCheckOut(s, bookingId, n, today) {
+  function scanCheckOut(s, bookingId, n, states, today) {
+    if (today === undefined && typeof states === 'string') { today = states; states = null; }
     const b = s.bookings.find(x => x.id === bookingId), it = b && s.items.find(i => i.id === b.itemId); n = parseInt(n, 10);
     if (!b || (b.status !== 'booked' && b.status !== 'out')) return { ok: false, error: 'That booking is not waiting or out.' };
     if (!unitOk(it, n)) return { ok: false, error: 'That item is not tracked one by one, or that number does not exist.' };
@@ -567,7 +600,7 @@
     if (info.held) return { ok: false, error: `${unitName(it, n)} is already out with ${info.held.borrower}.` };
     if ((b.units || []).includes(n)) return { ok: false, error: `${unitName(it, n)} is already on this booking.` };
     if ((b.units || []).length >= b.qty) return { ok: false, error: `All ${b.qty} units for ${b.borrower} are already scanned.` };
-    if (b.status === 'booked') { const r = checkOut(s, b.id, today); if (!r.ok) return r; }
+    if (b.status === 'booked') { const r = checkOut(s, b.id, states || null, today); if (!r.ok) return r; }
     b.units = (b.units || []).concat(n).sort((x, y) => x - y);
     log(s, `${unitName(it, n)} checked out to ${b.borrower}`, today); return { ok: true };
   }
@@ -597,7 +630,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { parseStates, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { parseStates, levelsInStore, setLevels, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };

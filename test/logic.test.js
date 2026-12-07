@@ -392,7 +392,7 @@ t('return states: each returned unit must be given a state; mass return and part
   const gas = L.saveItem(s, { name: 'Gas bottle', total: 8, returnStates: 'Full, partial ,Empty, full' }, T).item;
   assert.deepStrictEqual(gas.returnStates, ['Full', 'partial', 'Empty']);
   const mug = L.saveItem(s, { name: 'Mug', total: 4 }, T).item;
-  const out = (it, q) => { const b = L.createBooking(s, { itemId: it.id, qty: q, start: T, end: T, borrower: 'Cubs' }, T).booking; L.checkOut(s, b.id, T); return b; };
+  const out = (it, q) => { const b = L.createBooking(s, { itemId: it.id, qty: q, start: T, end: T, borrower: 'Cubs' }, T).booking; L.checkOut(s, b.id, it.returnStates.length ? { [it.returnStates[0]]: q } : null, T); return b; };
   let b = out(gas, 6);
   assert(!L.returnBooking(s, b.id, { qty: 6 }, T).ok);                                         // no states given
   assert(!L.returnBooking(s, b.id, { qty: 6, states: { Full: 2, partial: 2, Empty: 1 } }, T).ok); // adds up to 5, not 6
@@ -411,5 +411,32 @@ t('return states: each returned unit must be given a state; mass return and part
   assert.deepStrictEqual(s.bookings.find(x => x.id === b.id).stateLog[0].states, { Full: 2, partial: 2, Empty: 2 });
   // states can be cleared again
   L.saveItem(s, { id: gas.id, name: 'Gas bottle', total: 8, returnStates: '' }, T); assert.deepStrictEqual(gas.returnStates, []);
+});
+t('pickup states: needed when something with states goes out, and a running tally of what is in store', () => {
+  const s = L.newState();
+  const gas = L.saveItem(s, { name: 'Gas bottle', total: 10, returnStates: 'Full, Partial, Empty' }, T).item;
+  const mug = L.saveItem(s, { name: 'Mug', total: 4 }, T).item;
+  const bk = (it, q, extra) => L.createBooking(s, Object.assign({ itemId: it.id, qty: q, start: T, end: T, borrower: 'Cubs' }, extra), T);
+  assert.deepStrictEqual(L.levelsInStore(s, gas, T), { counts: {}, unrecorded: 10, inStore: 10 });
+  assert(L.setLevels(s, gas.id, { Full: 6, Partial: 2, Empty: 2 }, T).ok && !L.setLevels(s, gas.id, { Full: 11 }, T).ok);
+  assert.deepStrictEqual(L.levelsInStore(s, gas, T).counts, { Full: 6, Partial: 2, Empty: 2 });
+  // taking 4 bottles: must say what state they are in, and they leave the tally
+  let b = bk(gas, 4).booking;
+  assert(!L.checkOut(s, b.id, null, T).ok && !L.checkOut(s, b.id, { Full: 3 }, T).ok && b.status === 'booked');
+  assert(L.checkOut(s, b.id, { Full: 4 }, T).ok && b.status === 'out'); assert.deepStrictEqual(b.pickup, { Full: 4 });
+  assert.deepStrictEqual(L.levelsInStore(s, gas, T), { counts: { Full: 2, Partial: 2, Empty: 2 }, unrecorded: 0, inStore: 6 });
+  // they come back used: 1 full, 1 partial, 2 empty -> tally goes up by those
+  assert(L.returnBooking(s, b.id, { qty: 4, states: { Full: 1, Partial: 1, Empty: 2 } }, T).ok);
+  assert.deepStrictEqual(L.levelsInStore(s, gas, T).counts, { Full: 3, Partial: 3, Empty: 4 });
+  // old-style callers and things without states still work; mass check-out takes states per booking
+  const m = bk(mug, 1).booking; assert(L.checkOut(s, m.id, T).ok && m.status === 'out' && !m.pickup);
+  const g2 = bk(gas, 3).booking, m2 = bk(mug, 1).booking;
+  assert(!L.checkOutMany(s, [m2.id, { id: g2.id }], T).ok && m2.status === 'booked'); // all or nothing
+  assert(L.checkOutMany(s, [m2.id, { id: g2.id, states: { Full: 2, Partial: 1 } }], T).ok && g2.pickup.Partial === 1);
+  // booking + check out now, and scanning, carry states too
+  assert(!bk(gas, 1, { checkOut: true }).ok && s.bookings.length === 4 && !/Booked 1× Gas/.test(s.log[0].msg));
+  const r = bk(gas, 2, { checkOut: true, states: { Empty: 2 } }); assert(r.ok && r.booking.status === 'out' && r.booking.pickup.Empty === 2);
+  // tally is capped by what is physically in store
+  L.setLevels(s, gas.id, { Full: 1 }, T); assert.strictEqual(L.levelsInStore(s, gas, T).unrecorded, L.levelsInStore(s, gas, T).inStore - 1);
 });
 console.log(n + ' tests passed');

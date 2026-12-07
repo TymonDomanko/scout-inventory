@@ -189,9 +189,9 @@
     return `<div class="small ${f.length ? '' : 'muted'}">☑ Return check: ${p} pass${f.length ? `, <span class="tag red">${f.length} fail</span> ${esc(f.map(x => x.line).join(', '))}` : ''}</div>`;
   }
   function stateSummary(b) {
-    const log = b.stateLog || []; if (!log.length) return '';
+    const log = b.stateLog || [], fmt = o => Object.entries(o).map(([k, v]) => `${v} ${esc(k)}`).join(', ');
     const tot = {}; log.forEach(l => Object.entries(l.states).forEach(([k, v]) => { tot[k] = (tot[k] || 0) + v; }));
-    return `<div class="small muted">↩ Came back: ${Object.entries(tot).map(([k, v]) => `${v} ${esc(k)}`).join(', ')}</div>`;
+    return (b.pickup ? `<div class="small muted">↗ Took: ${fmt(b.pickup)}</div>` : '') + (log.length ? `<div class="small muted">↩ Came back: ${fmt(tot)}</div>` : '');
   }
   function partners(b) {
     if (!b.bundleGroup) return '';
@@ -308,6 +308,7 @@
       <div id="as-box" ${out ? 'hidden' : ''}>${assignHtml()}</div>
       <label>Purpose (optional)</label><input name="purpose" value="${esc(edit ? edit.purpose : '')}" placeholder="e.g. Summer camp">
       ${edit ? '' : `<label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>`}
+      <div id="co-states"></div>
       <div id="bk-av" class="small" style="margin-top:.5rem"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">${edit ? 'Save changes' : 'Book it'}</button></div></form>`,
       async d => {
@@ -317,7 +318,7 @@
           if (r.ok) toast('Booking updated'); return r;
         }
         const a = await resolveAssign(d); if (!a.ok) return a;
-        const r = await call('createBooking', Object.assign({}, d, { assign: a.assign, checkOut: d.co === 'on' })); if (r.ok) toast((d.co === 'on' ? 'Booked and checked out' : 'Booked') + (r.bookings && r.bookings.length > 1 ? ` – ${r.bookings.length} bundled items` : '')); return r;
+        const bit = item(d.itemId), r = await call('createBooking', Object.assign({}, d, { assign: a.assign, checkOut: d.co === 'on', states: d.co === 'on' && hasStates(bit) ? readStates(bit, d, 'cst') : undefined })); if (r.ok) toast((d.co === 'on' ? 'Booked and checked out' : 'Booked') + (r.bookings && r.bookings.length > 1 ? ` – ${r.bookings.length} bundled items` : '')); return r;
       });
     bindAssign(); bindCheckoutNow();
     const upd = () => {
@@ -330,6 +331,11 @@
       $('#bk-qty').max = av || 1;
     };
     ['bk-item', 'bk-start', 'bk-end'].forEach(id => $('#' + id).oninput = upd);
+    const coBox = () => { // "check out now" for something with states: ask for its condition here
+      const co = $('#dlg [name=co]'), box = $('#co-states'), it = item($('#bk-item').value), q = parseInt($('#bk-qty').value, 10) || 0; if (!box) return;
+      if (co && co.checked && hasStates(it)) { box.innerHTML = stateInputs(it, 'cst', 'co', q); box.dispatchEvent(new Event('input', { bubbles: true })); } else box.innerHTML = '';
+    };
+    ['bk-item', 'bk-qty'].forEach(id => $('#' + id).addEventListener('input', coBox)); $('#dlg [name=co]') && $('#dlg [name=co]').addEventListener('change', coBox);
     $('#bk-start').addEventListener('change', () => { if ($('#bk-end').value < $('#bk-start').value) $('#bk-end').value = $('#bk-start').value; upd(); });
     upd();
   }
@@ -345,11 +351,11 @@
       <label>Purpose (optional)</label><input name="purpose" placeholder="e.g. Summer camp">
       <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem;margin-top:.7rem"><input type="checkbox" name="co"> <b style="white-space:nowrap">Check out now</b> <span class="muted small">(they're taking it away today – skips the separate check-out step)</span></label>
       <h3>Items</h3><input id="mb-q" type="search" placeholder="Filter items…" style="margin-bottom:.4rem">
-      <div id="mb-items" style="max-height:38vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row mbrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code + ' ' + i.category).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''}${alsoTag(i)} <span class="small" data-av="${i.id}"></span></div><input type="number" name="q_${i.id}" min="0" value="0" style="width:80px"></div>`).join('')}</div>
+      <div id="mb-items" style="max-height:38vh;overflow:auto">${S.items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(i => `<div class="card row mbrow" style="margin:.25rem 0;padding:.35rem .6rem" data-n="${esc((i.name + ' ' + i.code + ' ' + i.category).toLowerCase())}"><div class="sp"><b>${esc(i.name)}</b>${i.code ? ` <span class="tag">${esc(i.code)}</span>` : ''}${alsoTag(i)} <span class="small" data-av="${i.id}"></span></div><input type="number" name="q_${i.id}" min="0" value="0" style="width:80px">${hasStates(i) ? `<div data-mbs="${i.id}" hidden style="flex-basis:100%">${stateRowHtml(i, 'ms_' + i.id + '_', 'mb_' + i.id, 0)}</div>` : ''}</div>`).join('')}</div>
       <div id="mb-sum" class="small muted" style="margin-top:.4rem"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Book everything</button></div></form>`,
       async d => {
-        const lines = Object.keys(d).filter(k => k.startsWith('q_') && parseInt(d[k], 10) > 0).map(k => ({ itemId: k.slice(2), qty: parseInt(d[k], 10) }));
+        const lines = Object.keys(d).filter(k => k.startsWith('q_') && parseInt(d[k], 10) > 0).map(k => { const it = item(k.slice(2)); return { itemId: k.slice(2), qty: parseInt(d[k], 10), states: d.co === 'on' && hasStates(it) ? readStates(it, d, `ms_${it.id}_`) : undefined }; });
         if (!lines.length) return { ok: false, error: 'Enter a quantity for at least one item.' };
         const a = await resolveAssign(d); if (!a.ok) return a;
         const r = await call('createBookings', { assign: a.assign, borrower: d.borrower, start: d.start, end: d.end, purpose: d.purpose, lines, checkOut: d.co === 'on' });
@@ -365,12 +371,20 @@
         const span = $(`#dlg [data-av="${it.id}"]`), inp = $(`#dlg [name="q_${it.id}"]`); if (!span) continue;
         if (ok) { const av = free[it.id]; span.className = 'small tag ' + (av ? 'grn' : 'red'); span.textContent = `${av} of ${it.total} free`; inp.max = av; if (parseInt(inp.value, 10) > av) inp.value = av; }
         const q = parseInt(inp.value, 10) || 0; if (q > 0) { n++; u += q; }
+        const wrap = $(`#dlg [data-mbs="${it.id}"]`);
+        if (wrap) { // gas bottles etc: ask for their condition when checking out now
+          const show = $('#dlg [name=co]').checked && q > 0;
+          if (show && !wrap.dataset.dirty) wrap.querySelectorAll('input[type=number]').forEach((x, k) => { x.value = k === 0 ? q : 0; });
+          wrap.hidden = !show;
+        }
       }
+      document.dispatchEvent(new Event('input'));
       $('#mb-sum').textContent = n ? `${n} item type${n === 1 ? '' : 's'}, ${u} unit${u === 1 ? '' : 's'} selected` : 'Nothing selected yet.';
     };
     $('#dlg form').addEventListener('input', e => {
       if (e.target.id === 'mb-q') { const q = e.target.value.toLowerCase(); document.querySelectorAll('#dlg .mbrow').forEach(r => r.style.display = r.dataset.n.includes(q) ? '' : 'none'); return; } upd(); });
     $('#dlg form').addEventListener('change', () => setTimeout(upd, 0));
+    $('#dlg form').addEventListener('input', e => { const w = e.isTrusted && e.target.closest && e.target.closest('[data-mbs]'); if (w) w.dataset.dirty = '1'; }); // typed by hand: stop auto-filling
     upd();
   }
   /* mass check-out and mass return: bookings grouped by who has/wants them */
@@ -401,11 +415,11 @@
     dialog(`<h2>Mass check-out</h2><p class="small muted" style="margin-top:0">Tick everything being handed over. If any item can't be checked out, none are.</p><form>
       <div class="row"><input id="mm-q" type="search" placeholder="Filter by person, patrol or item…" class="sp"><label style="margin:0;color:inherit"><input type="checkbox" data-all> All</label></div>
       <div style="max-height:52vh;overflow:auto;margin-top:.4rem">${groupBy(bs).map(([who, rows]) => `<div class="card mm-grp" data-n="${esc(who.toLowerCase())}"><label style="margin:0;color:inherit"><input type="checkbox" data-grp="${esc(who)}"> <b>${esc(who)}</b></label>
-        ${rows.map(b => { const it = item(b.itemId) || { name: '?' }, later = b.start > t; return `<label class="mm-row" data-n="${esc(it.name.toLowerCase())}" style="display:flex;gap:.5rem;align-items:center;color:inherit;margin:.3rem 0 0 1.4rem"><input type="checkbox" name="c_${b.id}" data-in="${esc(who)}" ${later ? '' : 'checked'}> <span>${b.qty}× ${esc(it.name)} <span class="small muted">${fd(b.start)} → ${fd(b.end)}</span>${later ? ' <span class="tag blu">starts later</span>' : ''}</span></label>`; }).join('')}</div>`).join('')}</div>
+        ${rows.map(b => { const it = item(b.itemId) || { name: '?' }, later = b.start > t; return `<label class="mm-row" data-n="${esc(it.name.toLowerCase())}" style="display:flex;gap:.5rem;align-items:center;color:inherit;margin:.3rem 0 0 1.4rem"><input type="checkbox" name="c_${b.id}" data-in="${esc(who)}" ${later ? '' : 'checked'}> <span>${b.qty}× ${esc(it.name)} <span class="small muted">${fd(b.start)} → ${fd(b.end)}</span>${later ? ' <span class="tag blu">starts later</span>' : ''}</span></label>${hasStates(it) ? `<input type="hidden" name="q_${b.id}" value="${b.qty}"><div style="margin-left:1.4rem">${stateRowHtml(it, 's_' + b.id + '_', b.id, b.qty)}</div>` : ''}`; }).join('')}</div>`).join('')}</div>
       <div id="mm-sum" class="small muted"></div><div class="err"></div>
       <div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Check out selected</button></div></form>`,
       async d => {
-        const ids = Object.keys(d).filter(k => k.startsWith('c_')).map(k => k.slice(2));
+        const ids = Object.keys(d).filter(k => k.startsWith('c_')).map(k => k.slice(2)).map(id => { const it = item((S.bookings.find(x => x.id === id) || {}).itemId); return hasStates(it) ? { id, states: readStates(it, d, `s_${id}_`) } : id; });
         const r = await call('checkOutMany', ids); if (r.ok) toast(`Checked out ${r.count} booking${r.count === 1 ? '' : 's'}`); return r;
       });
     groupToggle(); $('#dlg form').dispatchEvent(new Event('change'));
@@ -433,10 +447,24 @@
   const checkRows = (lines, prefix, required) => lines.map((l, i) => `<div class="chkline" style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;padding:.15rem 0"><span class="sp" style="min-width:140px">${esc(l)}</span>
     <label class="pf pass"><input type="radio" name="${prefix}${i}" value="pass" ${required ? 'required' : ''}> Pass</label><label class="pf fail"><input type="radio" name="${prefix}${i}" value="fail" ${required ? 'required' : ''}> Fail</label></div>`).join('');
   // "Condition of each one coming back": a number box per state, with quick "all Full" buttons
-  const stateInputs = (it, prefix, scope) => (it.returnStates || []).length ? `<h3>Condition <span class="tag red">say for each one</span></h3><div class="card small" data-states="${scope}">
-    <div class="row">${it.returnStates.map((nm, i) => `<label style="margin:0;color:inherit"><span style="display:block">${esc(nm)}</span><input type="number" name="${prefix}${i}" min="0" value="0" style="width:72px"></label>`).join('')}</div>
+  // which quantity box a condition block adds up to
+  const qtySel = sc => (sc === 'one' || sc === 'co') ? '#dlg [name=qty]' : `#dlg [name="q_${sc.replace(/^mb_/, '')}"]`;
+  const stateInputs = (it, prefix, scope, pre) => (it.returnStates || []).length ? `<h3>Condition <span class="tag red">say for each one</span></h3><div class="card small" data-states="${scope}">
+    <div class="row">${it.returnStates.map((nm, i) => `<label style="margin:0;color:inherit"><span style="display:block">${esc(nm)}</span><input type="number" name="${prefix}${i}" min="0" value="${i === 0 && pre ? pre : 0}" style="width:72px"></label>`).join('')}</div>
     <div class="row" style="margin-top:.4rem">${it.returnStates.map((nm, i) => `<button type="button" class="sm" data-act="allstate" data-scope="${scope}" data-i="${i}">All ${esc(nm)}</button>`).join('')}<span class="sp"></span><span class="muted" data-statesum="${scope}"></span></div></div>` : '';
+  // compact version for rows in the mass forms
+  const stateRowHtml = (it, prefix, scope, pre) => `<div class="small" data-states="${scope}" style="margin-top:.25rem"><div class="row"><span class="muted">Condition:</span>${it.returnStates.map((nm, i) => `<label style="margin:0;color:inherit;display:flex;gap:.25rem;align-items:center">${esc(nm)} <input type="number" name="${prefix}${i}" min="0" value="${i === 0 && pre ? pre : 0}" style="width:60px"></label>`).join('')}</div><div class="row" style="margin-top:.2rem">${it.returnStates.map((nm, i) => `<button type="button" class="sm" data-act="allstate" data-scope="${scope}" data-i="${i}">All ${esc(nm)}</button>`).join('')}<span class="sp"></span><span class="muted" data-statesum="${scope}"></span></div></div>`;
   const readStates = (it, d, prefix) => { const o = {}; (it.returnStates || []).forEach((nm, i) => { o[nm] = d[prefix + i]; }); return o; };
+  // taking away something with states (e.g. gas bottles): say what condition each is in as it leaves
+  function checkoutForm(id, run) {
+    const b = S.bookings.find(x => x.id === id), it = item(b.itemId);
+    dialog(`<h2>Check out ${esc(it.name)}</h2><p class="muted">${esc(b.borrower)} · ${b.qty}× · ${fd(b.start)} → ${fd(b.end)}</p><form><input type="hidden" name="qty" value="${b.qty}">
+      ${stateInputs(it, 'st', 'one', b.qty)}<div class="small muted">Filled in as all ${esc(it.returnStates[0])} – change it if they aren't. This is how we keep track of what's full or empty.</div>
+      <div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Check out</button></div></form>`,
+      async d => run(readStates(it, d, 'st')));
+    $('#dlg form').dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const hasStates = it => !!it && (it.returnStates || []).length > 0;
   function returnForm(id) {
     const b = S.bookings.find(x => x.id === id), it = item(b.itemId), left = b.qty - (b.returned || 0), lines = L.checklistLines(it);
     dialog(`<h2>Return ${esc(it.name)}</h2><p class="muted">${esc(b.borrower)} took ${b.qty}${b.returned ? ` · ${left} still out` : ''}</p><form>
@@ -529,7 +557,7 @@
     <input id="q" placeholder="Search name, code, category, location…" value="${esc(q)}" style="margin-bottom:.5rem">
     ${xs.map(i => { const s = L.stock(i, S.bookings, t), p = n => (n / i.total * 100).toFixed(1) + '%';
       return `<div class="card row" data-act="item" data-id="${i.id}" style="cursor:pointer"><div class="sp"><b>${esc(i.name)}</b> ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}${i.checklistRequired ? ' <span class="tag amb">✔ checklist required</span>' : ''}${alsoTag(i)}${i.category ? ` <span class="muted small">${esc(i.category)}</span>` : ''}
-        <div class="small muted">${s.inStore} in store · ${s.out} out · ${s.oos} need repair · ${s.reserved} reserved${i.location ? ' · 📍 ' + esc(i.location) : ''}</div></div>
+        ${levelsLine(i)}<div class="small muted">${s.inStore} in store · ${s.out} out · ${s.oos} need repair · ${s.reserved} reserved${i.location ? ' · 📍 ' + esc(i.location) : ''}</div></div>
         <div style="width:160px"><div class="bar"><i class="b-in" style="width:${p(s.inStore)}"></i><i class="b-out" style="width:${p(s.out)}"></i><i class="b-bad" style="width:${p(s.oos)}"></i></div><div class="small muted" style="text-align:right">of ${i.total}</div></div></div>`; }).join('') || '<p class="muted">No items.</p>'}
     <div class="small muted"><span class="tag grn">green</span> in store · <span class="tag blu">blue</span> out · <span class="tag red">red</span> needs repair</div>`;
   }
@@ -580,6 +608,7 @@
     const bs = S.bookings.filter(b => b.itemId === id && (b.status === 'out' || b.status === 'booked')).sort((a, b) => a.start.localeCompare(b.start));
     dialog(`<div class="row"><h2 class="sp">${esc(i.name)} ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}</h2><button data-act="edititem" data-id="${id}">Edit</button></div>
       <div class="grid"><div class="stat"><b>${s.total}</b><span>owned</span></div><div class="stat"><b>${s.inStore}</b><span>in store</span></div><div class="stat"><b>${s.out}</b><span>out</span></div><div class="stat"><b>${s.oos}</b><span>need repair</span></div></div>
+      ${levelsLine(i)}${hasStates(i) && can() ? `<div class="row"><button class="sm" data-act="setlevels" data-id="${id}">🔢 Count what's in store</button></div>` : ''}
       ${unitsBlock(i)}
       <h3>Bookings</h3>${bs.map(bookingCard).join('') || '<p class="muted small">None active.</p>'}
       <div class="row"><button class="pri" data-act="newbooking" data-item="${id}">+ Book</button><button data-act="qrlabels" data-id="${id}">🏷 QR label${i.tracked ? 's' : ''}</button><span class="sp"></span></div>
@@ -633,7 +662,7 @@
   // live "x of y assigned" under each condition box
   document.addEventListener('input', () => {
     document.querySelectorAll('#dlg [data-states]').forEach(box => {
-      const sc = box.dataset.states, qi = $(sc === 'one' ? '#dlg [name=qty]' : `#dlg [name="q_${sc}"]`), q = qi ? parseInt(qi.value, 10) || 0 : 0;
+      const sc = box.dataset.states, qi = $(qtySel(sc)), q = qi ? parseInt(qi.value, 10) || 0 : 0;
       const sum = [...box.querySelectorAll('input[type=number]')].reduce((a, i) => a + (parseInt(i.value, 10) || 0), 0), sp = box.querySelector('[data-statesum]');
       if (sp) { sp.textContent = `${sum} of ${q} assigned`; sp.style.color = sum === q ? 'var(--g)' : 'var(--red)'; }
     });
@@ -645,6 +674,21 @@
   }
   window.addEventListener('hashchange', openFromHash);
   // how it came back lately, for items with return states
+  // what state the units sitting in store are in (from pickups, returns and counts)
+  function levelsLine(i) {
+    if (!hasStates(i)) return '';
+    const lv = L.levelsInStore(S, i, todayStr());
+    const parts = i.returnStates.filter(nm => lv.counts[nm]).map(nm => `<span class="tag ${nm === i.returnStates[0] ? 'grn' : nm === i.returnStates[i.returnStates.length - 1] ? 'red' : 'amb'}">${lv.counts[nm]} ${esc(nm)}</span>`);
+    if (lv.unrecorded) parts.push(`<span class="tag">${lv.unrecorded} not recorded</span>`);
+    return parts.length ? `<div class="small" style="margin:.35rem 0">In store: ${parts.join(' ')}</div>` : '';
+  }
+  function levelsForm(id) {
+    const i = item(id), lv = L.levelsInStore(S, i, todayStr());
+    dialog(`<h2>Count ${esc(i.name)} in store</h2><p class="small muted" style="margin-top:0">How many of the ${lv.inStore} in store are in each state? Leave the rest at 0 and they show as "not recorded".</p><form>
+      <div class="row">${i.returnStates.map((nm, k) => `<label style="margin:0;color:inherit"><span style="display:block">${esc(nm)}</span><input type="number" name="lv${k}" min="0" max="${lv.inStore}" value="${lv.counts[nm] || 0}" style="width:72px"></label>`).join('')}</div>
+      <div class="err"></div><div class="row" style="margin-top:.6rem"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save count</button></div></form>`,
+      async d => { const r = await call('setLevels', id, readStates(i, d, 'lv')); if (r.ok) { toast('Counted'); setTimeout(() => itemDetail(id), 0); } return r; });
+  }
   function returnsBlock(i) {
     if (!(i.returnStates || []).length) return '';
     const rows = []; S.bookings.filter(b => b.itemId === i.id).forEach(b => (b.stateLog || []).forEach(l => rows.push({ d: l.date, who: b.borrower, st: l.states })));
@@ -815,14 +859,23 @@
     addpatrol: () => patrolForm(), editpatrol: e => patrolForm(e.id),
     addevent: () => eventForm(), editevent: e => eventForm(e.id),
     addep: e => epForm(e.event), editep: e => epForm(e.event, e.id),
-    checkout: async e => { const r = await call('checkOut', e.id); if (r.ok) { closeDlg(); toast('Checked out'); } else toast(r.error); },
+    checkout: async e => {
+      const b = S.bookings.find(x => x.id === e.id);
+      if (b && hasStates(item(b.itemId))) return checkoutForm(e.id, async st => { const r = await call('checkOut', e.id, st); if (r.ok) toast('Checked out'); return r; });
+      const r = await call('checkOut', e.id); if (r.ok) { closeDlg(); toast('Checked out'); } else toast(r.error);
+    },
     allstate: e => {
-      const q = parseInt(($(e.scope === 'one' ? '#dlg [name=qty]' : `#dlg [name="q_${e.scope}"]`) || {}).value, 10) || 0, box = $(`#dlg [data-states="${e.scope}"]`);
+      const q = parseInt(($(qtySel(e.scope)) || {}).value, 10) || 0, box = $(`#dlg [data-states="${e.scope}"]`);
       box.querySelectorAll('input[type=number]').forEach((inp, i) => { inp.value = i === +e.i ? q : 0; }); box.dispatchEvent(new Event('input', { bubbles: true }));
     },
+    setlevels: e => levelsForm(e.id),
     unit: e => unitDialog(e.item, e.n),
     unitissue: e => { const it = item(e.item); textPrompt(`Report a problem – ${esc(L.unitName(it, +e.n))}`, "What's wrong?", async n => { if (!String(n || '').trim()) return { ok: false, error: "Say what's wrong." }; const r = await call('reportUnitIssue', e.item, e.n, n); if (r.ok) { toast('Reported – it is now on the maintenance list'); setTimeout(() => unitDialog(e.item, e.n), 0); } return r; }); },
-    unitco: async e => { const r = await call('scanCheckOut', e.booking, e.n); if (r.ok) { toast('Checked out'); unitDialog(e.item, e.n); } else toast(r.error); },
+    unitco: async e => {
+      const b = S.bookings.find(x => x.id === e.booking);
+      if (b && b.status === 'booked' && hasStates(item(b.itemId))) return checkoutForm(e.booking, async st => { const r = await call('scanCheckOut', e.booking, e.n, st); if (r.ok) { toast('Checked out'); setTimeout(() => unitDialog(e.item, e.n), 0); } return r; });
+      const r = await call('scanCheckOut', e.booking, e.n); if (r.ok) { toast('Checked out'); unitDialog(e.item, e.n); } else toast(r.error);
+    },
     qrlabels: e => qrLabels([e.id]),
     allqr: () => qrLabels(S.items.map(i => i.id)),
     printqr: e => printHtml(labelsHtml(e.ids.split(','))),
