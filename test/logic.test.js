@@ -501,4 +501,19 @@ t('low stock counts only ready units; overdue reminders repeat every N days', ()
   assert.strictEqual(L.overdueReminder(s, '2026-12-05', { [b.id]: '2026-12-04' }, 2), null); // reminded yesterday
   assert(L.overdueReminder(s, '2026-12-06', { [b.id]: '2026-12-04' }, 2)); // two days on
 });
+t('booking more than is ready is allowed, with a heads-up 2 weeks out and an escalation a week out', () => {
+  const { s } = mk();
+  const gas = L.saveItem(s, { name: 'Gas', total: 6, returnStates: 'Full, Empty', readyStates: 'Full' }, T).item;
+  assert(L.setLevels(s, gas.id, { Full: 2, Empty: 4 }, T).ok);
+  const far = L.addDays(T, 12), near = L.addDays(T, 5), later = L.addDays(T, 30);
+  assert(L.createBooking(s, { itemId: gas.id, qty: 6, start: far, end: far, borrower: 'Owls' }, T).ok); // max that exist is allowed
+  assert(L.createBooking(s, { itemId: gas.id, qty: 1, start: later, end: later, borrower: 'Cubs' }, T).ok);
+  let a = L.alerts(s, T, 7).filter(x => x.type === 'readyShort');
+  assert(a.length === 1 && a[0].level === 'info' && /4 more ready needed for Owls/.test(a[0].title)); // 30 days out is not flagged yet
+  a = L.alerts(s, L.addDays(T, 6), 7).filter(x => x.type === 'readyShort');
+  assert(a[0].level === 'warn' && /in 6 days/.test(a[0].detail));
+  assert(L.moveState(s, gas.id, 'Empty', 'Full', 4, '', T).ok);
+  assert.strictEqual(L.alerts(s, T, 7).filter(x => x.type === 'readyShort').length, 0);
+  void near;
+});
 console.log(n + ' tests passed');

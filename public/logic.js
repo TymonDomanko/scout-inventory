@@ -118,6 +118,20 @@
       if (lv.needAction > 0) res.push({ level: 'info', type: 'stateAction', itemId: it.id, title: `${lv.needAction}× ${it.name} in store need action`,
         detail: `${it.returnStates.filter(n => !readyOf(it).includes(n) && lv.counts[n]).map(n => `${lv.counts[n]} ${n}`).join(', ')} – use "Change state" when done` });
     }
+    // Items with states can be booked up to everything that exists, but warn when too few are READY for a booking coming up:
+    // 2 weeks out it's a heads-up, a week out it needs action. Earlier bookings are counted first (running total).
+    for (const it of state.items) {
+      if (!(it.returnStates || []).length) continue;
+      const ready = levelsInStore(state, it, today).ready; let used = 0;
+      const ups = state.bookings.filter(b => b.itemId === it.id && b.status === 'booked' && b.start <= addDays(today, 14)).sort((a, b) => a.start.localeCompare(b.start));
+      for (const b of ups) {
+        used += b.qty; const short = used - ready; if (short <= 0) continue;
+        const need = Math.min(short, b.qty), d = Math.max(0, diffDays(today, b.start)), soon = d <= 7;
+        res.push({ level: soon ? 'warn' : 'info', type: 'readyShort', bookingId: b.id, itemId: it.id,
+          title: `${it.name}: ${need} more ready needed for ${b.borrower}`,
+          detail: `Starts ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : 'in ' + d + ' days'} (${b.start}) – ${b.qty} booked, only ${Math.max(0, Math.min(b.qty, ready - (used - b.qty)))} ready in store. Fix by refilling/repairing (Change state) or buying more.` });
+      }
+    }
     for (const m of maintenanceList(state.items, today, soonDays)) {
       if (m.kind === 'issue') res.push({ level: 'warn', type: 'issue', itemId: m.item.id,
         title: `${m.issue.unit ? unitName(m.item, m.issue.unit) : m.issue.qty + '× ' + m.item.name} needs repair`, detail: m.issue.note || 'Reported on return' });
