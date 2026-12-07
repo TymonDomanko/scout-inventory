@@ -362,4 +362,29 @@ t('email digest lists what needs action and what is coming up', () => {
   assert(/NEEDS ACTION[\s\S]*not returned[\s\S]*COMING UP[\s\S]*booked in/.test(d.text));
   assert(d.html.includes('Cubs &lt;b&gt;') && !d.html.includes('Cubs <b>')); // names are escaped
 });
+t('individually tracked units: per-unit problems and scan check-out', () => {
+  const s = L.newState();
+  const tent = L.saveItem(s, { name: 'Bell tent', total: 4, tracked: 'on' }, T).item;
+  const plain = L.saveItem(s, { name: 'Mug', total: 4 }, T).item;
+  assert(tent.tracked && !plain.tracked && L.unitName(tent, 3) === 'Bell tent #3');
+  // a problem on one unit takes just that unit out of service
+  assert(L.reportUnitIssue(s, tent.id, 3, 'Zip broken', T).ok);
+  assert(!L.reportUnitIssue(s, tent.id, 3, 'again', T).ok); assert(!L.reportUnitIssue(s, tent.id, 9, 'x', T).ok);
+  assert(!L.reportUnitIssue(s, plain.id, 1, 'x', T).ok); assert(!L.reportUnitIssue(s, tent.id, 2, '  ', T).ok);
+  assert.strictEqual(L.stock(tent, s.bookings, T).oos, 1); assert.strictEqual(L.unitInfo(s, tent, 3).state, 'oos');
+  assert(/Bell tent #3 needs repair/.test(L.alerts(s, T, 7).find(a => a.type === 'issue').title));
+  // scanning checks the booking out and tags the unit; further scans add units until the booking is full
+  const b = L.createBooking(s, { itemId: tent.id, qty: 2, start: T, end: T, borrower: 'Owls' }, T).booking;
+  assert(!L.scanCheckOut(s, b.id, 3, T).ok && b.status === 'booked'); // out of service
+  assert(L.scanCheckOut(s, b.id, 1, T).ok && b.status === 'out' && b.units.join() === '1');
+  assert(!L.scanCheckOut(s, b.id, 1, T).ok); // already on it
+  const b2 = L.createBooking(s, { itemId: tent.id, qty: 1, start: T, end: T, borrower: 'Cubs' }, T).booking;
+  assert(!L.scanCheckOut(s, b2.id, 1, T).ok && b2.status === 'booked'); // #1 is with Owls
+  assert(L.scanCheckOut(s, b.id, 2, T).ok && b.units.join() === '1,2');
+  assert(!L.scanCheckOut(s, b.id, 4, T).ok); // booking is full
+  assert.strictEqual(L.unitInfo(s, tent, 2).held.borrower, 'Owls'); assert.strictEqual(L.unitInfo(s, tent, 4).state, 'store');
+  // returning frees the units; fixing frees #3
+  assert(L.returnBooking(s, b.id, { qty: 2 }, T).ok); assert.strictEqual(L.unitInfo(s, tent, 1).state, 'store');
+  assert(L.resolveIssue(s, tent.id, tent.issues[0].id, 'new zip', T).ok); assert.strictEqual(L.unitInfo(s, tent, 3).state, 'store');
+});
 console.log(n + ' tests passed');

@@ -114,7 +114,7 @@
     }
     for (const m of maintenanceList(state.items, today, soonDays)) {
       if (m.kind === 'issue') res.push({ level: 'warn', type: 'issue', itemId: m.item.id,
-        title: `${m.issue.qty}× ${m.item.name} needs repair`, detail: m.issue.note || 'Reported on return' });
+        title: `${m.issue.unit ? unitName(m.item, m.issue.unit) : m.issue.qty + '× ' + m.item.name} needs repair`, detail: m.issue.note || 'Reported on return' });
       else if (m.state === 'overdue') res.push({ level: 'warn', type: 'taskOverdue', itemId: m.item.id,
         title: `${m.item.name}: ${m.task.name} overdue`, detail: `Was due ${m.due}` });
       else if (m.state === 'due') res.push({ level: 'info', type: 'taskDue', itemId: m.item.id,
@@ -160,7 +160,7 @@
     if (!it) { it = { id: uid(), issues: [], tasks: [], history: [] }; s.items.push(it); log(s, `Added ${name} (×${total})`, today); }
     Object.assign(it, { name, code: (data.code || '').trim(), category: (data.category || '').trim(),
       location: (data.location || '').trim(), total, minLevel: parseInt(data.minLevel, 10) || 0,
-      checklist: (data.checklist || '').trim(), checklistRequired: required, notes: (data.notes || '').trim() });
+      checklist: (data.checklist || '').trim(), checklistRequired: required, tracked: data.tracked === true || data.tracked === 'on', notes: (data.notes || '').trim() });
     if (data.bundle) { it.bundle = String(data.bundle).trim().replace(/\s+/g, ' ').slice(0, 40); migrateBundles(s); } // old-style input
     if (Array.isArray(data.needs)) setNeeds(s, it, data.needs);
     return { ok: true, item: it };
@@ -526,6 +526,37 @@
     it.issues.push({ id: uid(), qty, note: (note || '').trim(), date: today, resolved: false });
     log(s, `Issue reported: ${qty}× ${it.name}${note ? ' – ' + note : ''}`, today); return { ok: true };
   }
+  /* ---------- individually tracked units: "Bell tent #3" has its own QR code, issues and holder ---------- */
+  const unitName = (it, n) => `${it.name} #${n}`;
+  const unitOk = (it, n) => it && it.tracked && Number.isInteger(n) && n >= 1 && n <= it.total;
+  function unitInfo(s, it, n) {
+    const held = s.bookings.find(b => b.itemId === it.id && b.status === 'out' && (b.units || []).includes(n));
+    const issues = (it.issues || []).filter(i => !i.resolved && i.unit === n);
+    return { held: held || null, issues, state: issues.length ? 'oos' : held ? 'out' : 'store' };
+  }
+  function reportUnitIssue(s, itemId, n, note, today) {
+    const it = s.items.find(i => i.id === itemId); n = parseInt(n, 10);
+    if (!unitOk(it, n)) return { ok: false, error: 'That item is not tracked one by one, or that number does not exist.' };
+    note = String(note || '').trim(); if (!note) return { ok: false, error: "Say what's wrong." };
+    const open = unitInfo(s, it, n).issues[0];
+    if (open) return { ok: false, error: `${unitName(it, n)} already has a problem reported: ${open.note || 'no details'}.` };
+    it.issues.push({ id: uid(), qty: 1, unit: n, note: note.slice(0, 200), date: today, resolved: false, by: s.actor || '' });
+    log(s, `Issue reported: ${unitName(it, n)} – ${note}`, today); return { ok: true };
+  }
+  // Scan a unit's QR code to check it out for a booking (checks the booking out first if it is still waiting) or add it to one already out.
+  function scanCheckOut(s, bookingId, n, today) {
+    const b = s.bookings.find(x => x.id === bookingId), it = b && s.items.find(i => i.id === b.itemId); n = parseInt(n, 10);
+    if (!b || (b.status !== 'booked' && b.status !== 'out')) return { ok: false, error: 'That booking is not waiting or out.' };
+    if (!unitOk(it, n)) return { ok: false, error: 'That item is not tracked one by one, or that number does not exist.' };
+    const info = unitInfo(s, it, n);
+    if (info.issues.length) return { ok: false, error: `${unitName(it, n)} is out of service: ${info.issues[0].note || 'problem reported'}.` };
+    if (info.held) return { ok: false, error: `${unitName(it, n)} is already out with ${info.held.borrower}.` };
+    if ((b.units || []).includes(n)) return { ok: false, error: `${unitName(it, n)} is already on this booking.` };
+    if ((b.units || []).length >= b.qty) return { ok: false, error: `All ${b.qty} units for ${b.borrower} are already scanned.` };
+    if (b.status === 'booked') { const r = checkOut(s, b.id, today); if (!r.ok) return r; }
+    b.units = (b.units || []).concat(n).sort((x, y) => x - y);
+    log(s, `${unitName(it, n)} checked out to ${b.borrower}`, today); return { ok: true };
+  }
   function resolveIssue(s, itemId, issueId, note, today) {
     const it = s.items.find(i => i.id === itemId); const is = it && it.issues.find(i => i.id === issueId);
     if (!is) return { ok: false, error: 'Not found' };
@@ -552,7 +583,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { digest, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };
