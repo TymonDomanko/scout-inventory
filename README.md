@@ -132,3 +132,9 @@ Bookings that bring other items along (BBQ → gas bottle) ask for the companion
 
 - **Low stock:** for an item with states, the "warn me when fewer than this many" level counts only units that are ready to go straight out. Three Full bottles and ten Empty still triggers the alert if your minimum is four.
 - **Overdue reminders:** under Settings → Email summary, "Also email when something is overdue" sends the summary recipients a note as soon as a return is late, then repeats every N days (default 2) until it's back. It runs on the daily schedule regardless of the summary's frequency and needs the same Resend setup. Reminders go to the summary addresses, not to the borrower, since borrowers are patrols or events rather than people with email addresses.
+
+## Not enough ready for an upcoming booking
+
+Items with states can still be booked up to the full number that exist. Within 14 days of a booking starting, if there aren't enough *ready* units in store to cover it (counting earlier bookings first), an alert says how many more are needed ("Gas bottle: 4 more ready needed for Owls"). It's a blue heads-up from two weeks out and becomes a "needs action" warning from a week out, which also puts it in the email summary. Refill or repair some and use Change state; the alert clears by itself.
+
+The two windows (14 and 7 days by default) can be changed by admins under Settings → Ready-stock warnings.
