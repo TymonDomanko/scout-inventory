@@ -85,3 +85,18 @@ How it behaves:
 - the item list shows "🔗 + Gas bottle" and the item form shows which items bring this one along.
 Old-style shared bundle names are converted to two-way links automatically.
 Check-out and return are still done per booking (use mass check-out / mass return to do them together).
+
+## Email summary (overdue, short stock, coming up)
+Settings → **Email summary** (admins). A daily check runs around 6–7am Sydney time and emails the people you list **only on days when there's something to report**: overdue returns, bookings never collected, shortfalls, things due back or starting soon, and maintenance. Choose every day, weekdays, or Mondays only, the "coming up" window, and your time zone. **Send a test now** emails the current summary straight away.
+
+Sending goes through [Resend](https://resend.com) (free tier is plenty):
+1. Create a Resend account and an **API key**.
+2. In Cloudflare: your worker → **Settings → Variables and Secrets** → add a secret `RESEND_API_KEY`.
+3. To email anyone other than your own Resend login you must verify a domain in Resend, then also add a variable `DIGEST_FROM`, e.g. `Scout Inventory <inventory@yourgroup.org.au>`. Without it, mail comes from Resend's test address and only reaches the account owner.
+The schedule is the `[triggers]` section of `wrangler.toml` (`0 20 * * *` = 20:00 UTC daily); each deploy keeps it in place. Email addresses live in the database, are visible to admins only, and are never sent to browsers of other roles.
+
+## Event packing list
+Patrols & Events → **📋 Packing list** on an event shows everything booked or out for it (and its patrols): item, quantity, who it's for, return date, and Packed / Back tick boxes. **Print** gives a clean sheet to take to camp; **Copy as text** pastes into a message.
+
+## If it won't start
+The app now says why, instead of showing a plain sign-in: *the database is not connected* (the D1 binding in `wrangler.toml` must be named `DB`) or *no tables yet* (run `npm run deploy` / the migrations).

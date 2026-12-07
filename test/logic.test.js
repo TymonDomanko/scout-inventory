@@ -349,4 +349,17 @@ t('editing bookings: owner or admin only; out bookings only move the return date
   assert.strictEqual(g(d.id).end, '2026-12-08'); assert.strictEqual(g(d.id).start, T); assert.strictEqual(g(d.id).qty, 1); assert.strictEqual(g(d.id).borrower, 'Troop');
   assert(!L.editBooking(s, 'nope', {}, T).ok);
 });
+t('email digest lists what needs action and what is coming up', () => {
+  const s = L.newState();
+  const tent = L.saveItem(s, { name: 'Tent', total: 3 }, T).item;
+  let d = L.digest(s, T, 7, '1st Test');
+  assert.strictEqual(d.count, 0); assert(/all clear/.test(d.subject)); assert(/Nothing needs attention/.test(d.text));
+  const b = L.createBooking(s, { itemId: tent.id, qty: 1, start: '2026-12-01', end: '2026-12-03', borrower: 'Cubs <b>' }, '2026-12-01').booking;
+  L.checkOut(s, b.id, '2026-12-01');
+  L.createBooking(s, { itemId: tent.id, qty: 1, start: '2026-12-08', end: '2026-12-09', borrower: 'Scouts' }, T);
+  d = L.digest(s, T, 7, '1st Test');
+  assert(d.urgent === 1 && /1 thing needs attention/.test(d.subject));
+  assert(/NEEDS ACTION[\s\S]*not returned[\s\S]*COMING UP[\s\S]*booked in/.test(d.text));
+  assert(d.html.includes('Cubs &lt;b&gt;') && !d.html.includes('Cubs <b>')); // names are escaped
+});
 console.log(n + ' tests passed');
