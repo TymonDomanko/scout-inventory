@@ -520,4 +520,19 @@ t('booking more than is ready is allowed, with a heads-up 2 weeks out and an esc
   assert(a.length === 2 && a.find(x => /Owls/.test(x.title)).level === 'warn');
   void near;
 });
+t('standard kits: named lists of items and quantities', () => {
+  const { s, tents } = mk();
+  const gas = L.saveItem(s, { name: 'Gas', total: 6 }, T).item;
+  assert(!L.saveKit(s, { name: '', lines: [{ itemId: tents.id, qty: 1 }] }, T).ok);
+  assert(!L.saveKit(s, { name: 'Empty', lines: [] }, T).ok);
+  assert(!L.saveKit(s, { name: 'Too many', lines: [{ itemId: gas.id, qty: 7 }] }, T).ok);
+  const r = L.saveKit(s, { name: 'Patrol camp', lines: [{ itemId: tents.id, qty: 2 }, { itemId: gas.id, qty: 1 }, { itemId: 'nope', qty: 1 }] }, T);
+  assert(r.ok && s.kits[0].lines.length === 2);
+  assert(!L.saveKit(s, { name: 'patrol CAMP', lines: [{ itemId: gas.id, qty: 1 }] }, T).ok); // names are unique
+  assert(L.saveKit(s, { id: r.id, name: 'Patrol camp', lines: [{ itemId: gas.id, qty: 2 }] }, T).ok && s.kits.length === 1 && s.kits[0].lines[0].qty === 2);
+  assert(L.saveKit(s, { id: r.id, name: 'Patrol camp', note: 'Per patrol', lines: [{ itemId: gas.id, qty: 2 }] }, T).ok && s.kits[0].note === 'Per patrol');
+  assert(L.deleteItem(s, gas.id, T).ok && s.kits.length === 0); // an emptied kit goes away
+  const k2 = L.saveKit(s, { name: 'Tents', lines: [{ itemId: tents.id, qty: 1 }] }, T).id;
+  assert(L.deleteKit(s, k2, T).ok && !L.deleteKit(s, k2, T).ok);
+});
 console.log(n + ' tests passed');
