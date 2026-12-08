@@ -177,14 +177,16 @@ async function admin(env, user, body, url) {
   switch (body.action) {
     case 'list': {
       const users = (await env.DB.prepare('SELECT id,name,role FROM users ORDER BY name').all()).results;
-      const invites = (await env.DB.prepare('SELECT id,role,expires,created_by FROM invites WHERE expires>? ORDER BY id').bind(Math.floor(Date.now() / 1000)).all()).results;
+      const invites = (await env.DB.prepare('SELECT id,role,expires,created_by,multi,max_uses,uses FROM invites WHERE expires>? ORDER BY id').bind(Math.floor(Date.now() / 1000)).all()).results;
       return json({ ok: true, users, invites });
     }
     case 'invite': {
       if (!(body.role in RANK)) return fail('Bad role.');
+      const multi = body.multi === true, days = Math.min(30, Math.max(1, parseInt(body.days, 10) || 7)), max = multi ? Math.min(200, Math.max(2, parseInt(body.max, 10) || 25)) : 1;
+      if (multi && body.role === 'admin') return fail('Shared links can only be for leaders or viewers.');
       const code = rand(10);
-      await env.DB.prepare('INSERT INTO invites (code_hash,role,expires,created_by) VALUES (?,?,?,?)')
-        .bind(await sha(code), body.role, Math.floor(Date.now() / 1000) + 7 * 86400, user.name).run();
+      await env.DB.prepare('INSERT INTO invites (code_hash,role,expires,created_by,multi,max_uses) VALUES (?,?,?,?,?,?)')
+        .bind(await sha(code), body.role, Math.floor(Date.now() / 1000) + (multi ? days : 7) * 86400, user.name, multi ? 1 : 0, max).run();
       return json({ ok: true, code });
     }
     case 'revokeInvite': await env.DB.prepare('DELETE FROM invites WHERE id=?').bind(id).run(); return json({ ok: true });
@@ -255,6 +257,14 @@ async function handle(req, env) {
     const h = await sha(String(body.code || '').trim().toLowerCase());
     const inv = await env.DB.prepare('SELECT * FROM invites WHERE code_hash=? AND expires>?').bind(h, Math.floor(Date.now() / 1000)).first();
     if (!inv) return fail('This invite link is invalid or has expired. Ask an admin for a new one.');
+    if (inv.multi) { // shared link: take a place first so two people can't squeeze past the cap
+      if (inv.role === 'admin') return fail('This invite link is invalid or has expired. Ask an admin for a new one.');
+      const t = await env.DB.prepare('UPDATE invites SET uses=uses+1 WHERE id=? AND uses<max_uses').bind(inv.id).run();
+      if (!t.meta.changes) return fail('This shared link has been used by as many people as it allows. Ask an admin for a new one.');
+      const uid = await createUser(env, name, body.password, inv.role);
+      if (!uid) { await env.DB.prepare('UPDATE invites SET uses=uses-1 WHERE id=?').bind(inv.id).run(); return fail('That name is already taken.'); }
+      return json({ ok: true }, 200, { 'set-cookie': await newSession(env, uid, url) });
+    }
     const uid = await createUser(env, name, body.password, inv.role);
     if (!uid) return fail('That name is already taken.');
     await env.DB.prepare('DELETE FROM invites WHERE id=?').bind(inv.id).run();

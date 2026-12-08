@@ -142,3 +142,7 @@ The two windows (14 and 7 days by default) can be changed by admins under Settin
 ## Standard kits
 
 On the Items tab, **+ New kit** makes a named list of items and quantities (e.g. "Patrol camp kit": 2 tents, 1 stove, 1 gas bottle). In a **Mass booking**, pick a kit, say how many patrols or groups it's for (it defaults to the number of patrols when you book for an event) and press **Fill in**. The quantities are only suggestions: change any of them before booking. Give each kit a short "what it's for" note, e.g. a canoeing kit, a static camp core kit or a per-patrol hiking kit. Anything that isn't free for those dates is capped at what's available and you're told which items fell short. Items that bring others along (like a BBQ's gas bottle) still do. Leaders and admins can create, edit and delete kits, and deleting an item removes it from any kit.
+
+## Shared invite links
+
+Settings → Team has two kinds of invite. The normal link is for one person and stops working once used. **+ Create shared link** makes one link for a group, for **leaders or viewers only** (never admins). Choose how many days it lasts (1–30) and the maximum number of people (2–200). It shows "N of M used" under pending invites and can be revoked at any time. Adds migration `0002_shared_invites.sql`, applied by `npm run deploy`.

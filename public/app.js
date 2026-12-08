@@ -809,8 +809,11 @@
       <label>Browser notifications <span class="muted">(this device)</span></label><div class="row"><span>${prefs.notify && perm === 'granted' ? '<span class="tag grn">on</span>' : '<span class="tag">off</span>'}</span>
       <button data-act="notify">${prefs.notify ? 'Turn off' : 'Turn on'}</button><span class="small muted">Pops up urgent alerts while the page is open.</span></div></div>
     ${isAdmin() ? `<h3>Team</h3><div class="card">${admData ? `<table>${admData.users.map(u => `<tr><td>${esc(u.name)}</td><td><select data-role="${u.id}" style="width:auto">${roles(u.role)}</select></td><td style="text-align:right"><button class="sm" data-act="resetpw" data-id="${u.id}">Reset password</button> <button class="sm dng" data-act="rmuser" data-id="${u.id}">Remove</button></td></tr>`).join('')}</table>
-      ${admData.invites.length ? `<h3>Pending invites</h3>${admData.invites.map(i => `<div class="row small"><span class="sp">${i.role} · expires ${fd(L.toISO(new Date(i.expires * 1000)))} · by ${esc(i.created_by)}</span><button class="sm" data-act="revoke" data-id="${i.id}">Revoke</button></div>`).join('')}` : ''}
-      <div class="row" style="margin-top:.6rem"><select id="invrole" style="width:auto"><option>leader</option><option>viewer</option><option>admin</option></select><button class="pri" data-act="invite">+ Create invite link</button></div>` : '<span class="muted">Loading…</span>'}</div>` : ''}
+      ${admData.invites.length ? `<h3>Pending invites</h3>${admData.invites.map(i => `<div class="row small"><span class="sp">${i.multi ? `shared ${i.role} link (${i.uses} of ${i.max_uses} used)` : i.role} · expires ${fd(L.toISO(new Date(i.expires * 1000)))} · by ${esc(i.created_by)}</span><button class="sm" data-act="revoke" data-id="${i.id}">Revoke</button></div>`).join('')}` : ''}
+      <div class="row" style="margin-top:.6rem"><select id="invrole" style="width:auto"><option>leader</option><option>viewer</option><option>admin</option></select><button class="pri" data-act="invite">+ Create invite link</button></div>
+      <div class="small muted" style="margin-top:.3rem">One person per link – it stops working once used.</div>
+      <div class="row" style="margin-top:.8rem"><select id="shrole" style="width:auto"><option>viewer</option><option>leader</option></select><button data-act="sharedlink">+ Create shared link</button></div>
+      <div class="small muted" style="margin-top:.3rem">One link for a group of people (leaders or viewers only). It works until it expires or reaches its limit; you can revoke it any time.</div>` : '<span class="muted">Loading…</span>'}</div>` : ''}
     ${isAdmin() ? `<h3>Ready-stock warnings</h3><div class="card"><p class="small muted" style="margin-top:0">For items with states (e.g. gas bottles): when a booking is coming up and too few units are <b>ready</b> to cover it, warn that more are needed. Shared by the whole group.</p>
       <div class="two"><div><label style="margin-top:0">Heads-up this many days before</label><input type="number" id="rw-early" min="1" max="90" value="${L.readyWarn(S).early}"></div>
       <div><label style="margin-top:0">"Needs action" this many days before</label><input type="number" id="rw-late" min="1" max="90" value="${L.readyWarn(S).late}"></div></div>
@@ -995,6 +998,16 @@
       const link = location.origin + '/#join=' + r.code; await loadAdmin();
       dialog(`<h2>Invite link</h2><p>Send this to the new ${esc($('#invrole') ? $('#invrole').value : '')} – it works once and expires in 7 days:</p><input id="lnk" readonly value="${esc(link)}"><div class="row" style="margin-top:.6rem"><span class="sp"></span><button data-act="copylink" class="pri">Copy</button><button data-close>Close</button></div>`);
     },
+    sharedlink: () => dialog(`<h2>Shared invite link</h2><form><p class="small muted" style="margin-top:0">For ${esc($('#shrole').value)}s. Anyone with the link can join until it expires or fills up.</p>
+      <div class="two"><div><label>Expires after (days)</label><input type="number" name="days" min="1" max="30" value="7"></div><div><label>Max people</label><input type="number" name="max" min="2" max="200" value="25"></div></div>
+      <div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Create link</button></div></form>`,
+      async d => {
+        const role = $('#shrole') ? $('#shrole').value : 'viewer';
+        const r = await api('/api/admin', { action: 'invite', role, multi: true, days: d.days, max: d.max }); if (!r.ok) return r;
+        const link = location.origin + '/#join=' + r.code; await loadAdmin();
+        setTimeout(() => dialog(`<h2>Shared link</h2><p>Send this to your ${esc(role)}s – up to ${esc(String(d.max))} people can use it, for ${esc(String(d.days))} days:</p><input id="lnk" readonly value="${esc(link)}"><div class="row" style="margin-top:.6rem"><span class="sp"></span><button data-act="copylink" class="pri">Copy</button><button data-close>Close</button></div>`), 0);
+        return { ok: true };
+      }),
     copylink: () => { const i = $('#lnk'); i.select(); try { navigator.clipboard.writeText(i.value); toast('Copied'); } catch (e) { document.execCommand('copy'); } },
     revoke: async e => { await api('/api/admin', { action: 'revokeInvite', id: e.id }); loadAdmin(); },
     rmuser: async e => { if (!confirm('Remove this user? They will be signed out.')) return; const r = await api('/api/admin', { action: 'remove', id: e.id }); if (!r.ok) toast(r.error); loadAdmin(); },

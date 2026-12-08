@@ -28,6 +28,17 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   assert(!(await anon('/api/join', { code: r.code, name: 'Eve', password: 'evil password' })).ok); ok('invite is single use');
   assert.strictEqual((await leader('/api/op', { op: 'setReadyWarn', args: [10, 5], today })).status, 403);
   r = await admin('/api/op', { op: 'setReadyWarn', args: [10, 5], today }); assert(r.ok && r.state.settings.readyWarn.early === 10); ok('ready-stock warning days: admin only');
+  // shared (multi-use) links: leaders/viewers only, capped
+  assert(!(await admin('/api/admin', { action: 'invite', role: 'admin', multi: true })).ok); ok('shared link cannot grant admin');
+  r = await admin('/api/admin', { action: 'invite', role: 'viewer', multi: true, days: 3, max: 2 }); assert(r.ok && r.code); const sh = r.code;
+  const s1 = client(), s2 = client(), s3 = client();
+  assert((await s1('/api/join', { code: sh, name: 'Shared One', password: 'shared pass 1' })).ok);
+  assert(!(await s2('/api/join', { code: sh, name: 'Shared One', password: 'shared pass 2' })).ok); // taken name must not use up a place
+  assert((await s2('/api/join', { code: sh, name: 'Shared Two', password: 'shared pass 2' })).ok);
+  r = await s3('/api/join', { code: sh, name: 'Shared Three', password: 'shared pass 3' }); assert(!r.ok && /as many people/.test(r.error)); ok('shared link: several sign-ups, then capped');
+  assert((await s1('/api/me')).user.role === 'viewer'); ok('shared link gives the chosen role');
+  r = await admin('/api/admin', { action: 'list' }); assert(r.invites.some(i => i.multi && i.uses === 2 && i.max_uses === 2));
+  assert((await admin('/api/admin', { action: 'revokeInvite', id: r.invites.find(i => i.multi).id })).ok); ok('shared link can be revoked');
   r = await admin('/api/admin', { action: 'invite', role: 'viewer' });
   assert((await viewer('/api/join', { code: r.code, name: 'Vic', password: 'vics password' })).ok);
   assert((await leader('/api/admin', { action: 'list' })).status === 403); ok('leader cannot use admin API');
