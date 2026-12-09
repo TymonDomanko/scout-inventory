@@ -156,3 +156,7 @@ Every account now has an email address. It's required when setting up the group 
 ## Who is responsible
 
 Each booking shows **👤 Responsible: name** (the person who made it). They get the overdue reminders and are expected to make sure everything comes back. Admins, or the person currently responsible, can press **hand over** and choose another leader or admin (viewers can't be chosen); bundled items move together, and the change is logged. Event packing lists show who is responsible for the event's gear.
+
+## Categories and printable sheets
+
+Items already have a **Category** (the item form now suggests the ones you've used, so spelling stays consistent). On the Items tab you can filter the list by category, and **🖨 Print sheet** makes a list for the categories you tick, e.g. all the Hiking and Boating gear, grouped by category, with the quantity owned and blank columns to write in. Choose how many blank columns (1–12) and, if you like, give them headings such as the patrol names; leave them empty to fill in by hand. Use your browser's print dialog to choose paper size or landscape.

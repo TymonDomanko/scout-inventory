@@ -62,6 +62,7 @@ header h1{display:flex;align-items:center;gap:.6rem;margin:0}header .logo{height
 .auth-logo{display:block;margin:0 auto 1rem;height:96px;width:auto;background:#00205b;border-radius:12px;padding:10px}
 
 table.pack{width:100%;border-collapse:collapse}table.pack th,table.pack td{border-bottom:1px solid var(--bd);padding:.35rem .4rem;text-align:left}table.pack td.box{font-size:1.1rem;text-align:center;white-space:nowrap}
+table.sheet{width:100%;border-collapse:collapse;table-layout:auto}table.sheet th,table.sheet td{border:1px solid #888;padding:.3rem .4rem;text-align:left;font-size:.9rem}table.sheet td.blank{height:2.1rem;min-width:4.5rem}table.sheet th.q,table.sheet td.q{width:3rem;text-align:center}table.sheet tr.grp td{background:#e9eee9;font-weight:700}
 #printarea{display:none}
 @media print{body.printing>*:not(#printarea){display:none!important}body.printing #printarea{display:block;padding:1rem}table.pack td.box{font-size:1.3rem}}
 
