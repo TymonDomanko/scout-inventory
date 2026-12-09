@@ -146,3 +146,9 @@ On the Items tab, **+ New kit** makes a named list of items and quantities (e.g.
 ## Shared invite links
 
 Settings → Team has two kinds of invite. The normal link is for one person and stops working once used. **+ Create shared link** makes one link for a group, for **leaders or viewers only** (never admins). Choose how many days it lasts (1–30) and the maximum number of people (2–200). It shows "N of M used" under pending invites and can be revoked at any time. Adds migration `0002_shared_invites.sql`, applied by `npm run deploy`.
+
+## Email addresses on accounts
+
+Every account now has an email address. It's required when setting up the group and when joining from an invite link. Accounts made before this are asked for one the next time they open the app (the box can't be dismissed, and the server refuses changes until it's filled in). People can change theirs under Settings → Change email, and admins can set or change anyone's in the team list. Addresses are unique. Adds migration `0003_user_email.sql`, applied by `npm run deploy`.
+
+**Overdue emails to the booker:** with "Also email when something is overdue" on, the person who made a late booking now gets their own reminder for the items they booked (as well as the summary addresses), repeating every N days until it's back.

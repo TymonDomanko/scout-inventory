@@ -180,13 +180,15 @@
     const rows = state.bookings.filter(b => b.status === 'out' && b.end < today && (!reminded[b.id] || diffDays(reminded[b.id], today) >= every)).map(b => {
       const it = state.items.find(i => i.id === b.itemId); if (!it) return null;
       const left = b.qty - (b.returned || 0), late = diffDays(b.end, today);
-      return { id: b.id, line: `${left}× ${it.name} – ${b.borrower}${b.purpose ? ' (' + b.purpose + ')' : ''} – due back ${b.end}, ${late} day${late === 1 ? '' : 's'} late` };
+      return { id: b.id, by: b.createdBy || '', line: `${left}× ${it.name} – ${b.borrower}${b.purpose ? ' (' + b.purpose + ')' : ''} – due back ${b.end}, ${late} day${late === 1 ? '' : 's'} late` };
     }).filter(Boolean);
     if (!rows.length) return null;
-    const name = groupName || 'Scout inventory', n = rows.length;
-    return { ids: rows.map(r => r.id), count: n, subject: `${name}: ${n} overdue return${n === 1 ? '' : 's'}`,
-      text: [`${name} – these have not come back yet:`, ''].concat(rows.map(r => '• ' + r.line), ['', 'Mark them returned in the app once they are back.']).join('\n'),
-      html: `<div style="font-family:system-ui,Arial,sans-serif;max-width:560px;color:#1d2a22"><h2 style="margin:0 0 .5rem">${esc(name)}</h2><p>These have not come back yet:</p>` + rows.map(r => `<div style="margin:.4rem 0;padding:.5rem .7rem;border-left:4px solid #b3261e;background:#f5f6f4">${esc(r.line)}</div>`).join('') + '<p style="color:#66736b">Mark them returned in the app once they are back.</p></div>' };
+    const name = groupName || 'Scout inventory';
+    const mail = (rs, intro) => { const n = rs.length; intro = intro || 'These have not come back yet:';
+      return { subject: `${name}: ${n} overdue return${n === 1 ? '' : 's'}`,
+        text: [`${name} – ${intro}`, ''].concat(rs.map(r => '• ' + r.line), ['', 'Mark them returned in the app once they are back.']).join('\n'),
+        html: `<div style="font-family:system-ui,Arial,sans-serif;max-width:560px;color:#1d2a22"><h2 style="margin:0 0 .5rem">${esc(name)}</h2><p>${esc(intro)}</p>` + rs.map(r => `<div style="margin:.4rem 0;padding:.5rem .7rem;border-left:4px solid #b3261e;background:#f5f6f4">${esc(r.line)}</div>`).join('') + '<p style="color:#66736b">Mark them returned in the app once they are back.</p></div>' }; };
+    return Object.assign({ ids: rows.map(r => r.id), count: rows.length, rows, mail }, mail(rows));
   }
 
   /* ---------- operations (mutate state, return {ok, error}) ---------- */
