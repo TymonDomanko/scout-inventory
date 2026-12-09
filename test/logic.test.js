@@ -550,4 +550,14 @@ t('handing a booking over: the person responsible or an admin; bundle partners g
   s.actor = 'Alex'; assert(L.cancelBooking(s, b.id, T).ok); // and Alex now is
   assert(!L.setResponsible(s, b.id, 'Sam', T).ok); // cancelled bookings can't be handed over
 });
+t('purchase date and value', () => {
+  const { s } = mk();
+  assert(!L.saveItem(s, { name: 'Pot', total: 4, purchased: 'last year' }, T).ok);
+  assert(!L.saveItem(s, { name: 'Pot', total: 4, value: 'lots' }, T).ok && !L.saveItem(s, { name: 'Pot', total: 4, value: -5 }, T).ok);
+  const a = L.saveItem(s, { name: 'Pot', total: 4, purchased: '2024-03-12', value: '$19.95' }, T).item;
+  assert.strictEqual(a.value, 19.95); assert.strictEqual(a.purchased, '2024-03-12'); assert.strictEqual(L.itemWorth(a), 79.8);
+  const b = L.saveItem(s, { name: 'Pan', total: 2 }, T).item; assert.strictEqual(b.value, null); assert.strictEqual(L.itemWorth(b), 0);
+  const v = L.totalValue(s); assert(v.total >= 79.8 && v.missing >= 1);
+  assert.strictEqual(L.saveItem(s, { id: a.id, name: 'Pot', total: 4, value: '' }, T).item.value, null); // can be cleared
+});
 console.log(n + ' tests passed');
