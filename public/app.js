@@ -644,6 +644,7 @@
     const xs = S.items.filter(i => (!catf || (catf === '__none__' ? !i.category : i.category === catf)) && (!qq || (i.name + ' ' + i.code + ' ' + i.category + ' ' + i.location).toLowerCase().includes(qq))).sort((a, b) => a.name.localeCompare(b.name));
     return `<div class="row"><h2 class="sp">Items</h2><button data-act="sheet">🖨 Print sheet</button><button data-act="allqr">🏷 QR labels</button><button class="pri" data-act="additem">+ Add item</button></div>
     ${kitsCard()}
+    ${(() => { const v = L.totalValue(S); return v.total || S.items.some(i => typeof i.value === 'number') ? `<div class="small muted" style="margin:.2rem 0 .5rem">💲 Equipment value: <b>${money(v.total)}</b>${v.missing ? ` · ${v.missing} item${v.missing === 1 ? ' has' : 's have'} no value entered` : ''}</div>` : ''; })()}
     <div class="row" style="margin-bottom:.5rem"><input id="q" class="sp" placeholder="Search name, code, category, location…" value="${esc(q)}">${categories().length ? `<select id="catf" style="width:auto;max-width:11rem"><option value="">All categories</option>${categories().map(c => `<option ${catf === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__none__" ${catf === '__none__' ? 'selected' : ''}>(none)</option></select>` : ''}</div>
     ${xs.map(i => { const s = L.stock(i, S.bookings, t), p = n => (n / i.total * 100).toFixed(1) + '%';
       return `<div class="card row" data-act="item" data-id="${i.id}" style="cursor:pointer"><div class="sp"><b>${esc(i.name)}</b> ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}${i.checklistRequired ? ' <span class="tag amb">✔ checklist required</span>' : ''}${alsoTag(i)}${i.category ? ` <span class="muted small">${esc(i.category)}</span>` : ''}
@@ -669,6 +670,8 @@
       <div class="two"><div><label>Code (optional)</label><input name="code" value="${esc(i.code)}" placeholder="e.g. TNT-01"></div>
       <div><label>Quantity owned</label><input type="number" name="total" min="1" value="${i.total || 1}"></div></div>
       <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem"><input type="checkbox" name="tracked" ${i.tracked ? 'checked' : ''}> <b>Track each one individually</b> <span class="muted small">(numbered #1, #2… each with its own QR code – e.g. bell tents)</span></label>
+      <div class="two"><div><label>Purchase date (optional)</label><input type="date" name="purchased" value="${esc(i.purchased || '')}"></div>
+      <div><label>Value of each one, $ (optional)</label><input name="value" inputmode="decimal" value="${i.value == null ? '' : i.value}" placeholder="e.g. 120.00"></div></div>
       <div class="two"><div><label>Category</label><input name="category" value="${esc(i.category)}" placeholder="Camping, Cooking…" list="catlist"><datalist id="catlist">${categories().map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
       <div><label>Stored at</label><input name="location" value="${esc(i.location)}" placeholder="Shelf / cupboard"></div></div>
       <label>Warn me when fewer than this many are in store (optional; for items with states, only ones ready to go out count)</label><input type="number" name="minLevel" min="0" value="${i.minLevel || 0}">
@@ -695,12 +698,19 @@
     const del = $('#delitem');
     if (del) del.onclick = async () => { if (!confirm('Delete this item and its booking history?')) return; const r = await call('deleteItem', id); if (r.ok) closeDlg(); else $('#dlg .err').textContent = r.error; };
   }
+  const money = n => '$' + Number(n).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // "Bought 12 Mar 2023 · $120.00 each · $1,200.00 for all 10"
+  function worthLine(i) {
+    const bits = []; if (i.purchased) bits.push('Bought ' + new Date(i.purchased + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }));
+    if (typeof i.value === 'number') bits.push(money(i.value) + (i.total > 1 ? ' each · ' + money(L.itemWorth(i)) + ' for all ' + i.total : ''));
+    return bits.length ? `<div class="small muted" style="margin:.3rem 0">💲 ${bits.join(' · ')}</div>` : '';
+  }
   function itemDetail(id) {
     const i = item(id), t = todayStr(), s = L.stock(i, S.bookings, t);
     const bs = S.bookings.filter(b => b.itemId === id && (b.status === 'out' || b.status === 'booked')).sort((a, b) => a.start.localeCompare(b.start));
     dialog(`<div class="row"><h2 class="sp">${esc(i.name)} ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}</h2><button data-act="edititem" data-id="${id}">Edit</button></div>
       <div class="grid"><div class="stat"><b>${s.total}</b><span>owned</span></div><div class="stat"><b>${s.inStore}</b><span>in store</span></div><div class="stat"><b>${s.out}</b><span>out</span></div><div class="stat"><b>${s.oos}</b><span>need repair</span></div></div>
-      ${levelsLine(i)}${hasStates(i) && can() ? `<div class="row"><button class="sm" data-act="movestate" data-id="${id}">🔄 Change state</button><button class="sm" data-act="setlevels" data-id="${id}">🔢 Count what's in store</button></div>` : ''}
+      ${worthLine(i)}${levelsLine(i)}${hasStates(i) && can() ? `<div class="row"><button class="sm" data-act="movestate" data-id="${id}">🔄 Change state</button><button class="sm" data-act="setlevels" data-id="${id}">🔢 Count what's in store</button></div>` : ''}
       ${unitsBlock(i)}
       <h3>Bookings</h3>${bs.map(bookingCard).join('') || '<p class="muted small">None active.</p>'}
       <div class="row"><button class="pri" data-act="newbooking" data-item="${id}">+ Book</button><button data-act="qrlabels" data-id="${id}">🏷 QR label${i.tracked ? 's' : ''}</button><span class="sp"></span></div>
@@ -1065,7 +1075,7 @@
     resetpw: e => dialog('<h2>Reset password</h2><form><label>New temporary password (8+ characters)</label><input name="password" minlength="8" required><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Reset</button></div></form>', async d => { const r = await api('/api/admin', { action: 'resetPassword', id: e.id, password: d.password }); if (r.ok) toast('Password reset – tell them the new one'); return r; }),
     export: () => dl('scout-inventory-' + todayStr() + '.json', JSON.stringify(S, null, 1), 'application/json'),
     import: () => $('#file').click(),
-    csv: () => dl('items-' + todayStr() + '.csv', ['Name,Code,Category,Location,Owned,In store,Out,Needs repair'].concat(S.items.map(i => { const s = L.stock(i, S.bookings, todayStr()); return [i.name, i.code, i.category, i.location, i.total, s.inStore, s.out, s.oos].map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(','); })).join('\n'), 'text/csv'),
+    csv: () => dl('items-' + todayStr() + '.csv', ['Name,Code,Category,Location,Owned,In store,Out,Needs repair,Purchase date,Value each,Total value'].concat(S.items.map(i => { const s = L.stock(i, S.bookings, todayStr()); return [i.name, i.code, i.category, i.location, i.total, s.inStore, s.out, s.oos, i.purchased || '', typeof i.value === 'number' ? i.value.toFixed(2) : '', typeof i.value === 'number' ? L.itemWorth(i).toFixed(2) : ''].map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(','); })).join('\n'), 'text/csv'),
     print: () => window.print(),
     demo: async () => { if (!S.items.length || confirm('Replace the group\'s data with example data?')) { const r = await demo(); if (!r.ok) toast(r.error); } },
     reset: async () => { if (confirm('Erase ALL items, bookings and history for everyone in the group?')) { const r = await call('replaceState', L.newState()); if (!r.ok) toast(r.error); } },
