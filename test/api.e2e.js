@@ -14,33 +14,38 @@ const client = () => {
 let n = 0; const ok = m => console.log('ok -', m, ++n);
 (async () => {
   const admin = client(), leader = client(), viewer = client(), anon = client();
-  let r = await anon('/api/me'); assert(r.needsSetup && !r.user); ok('fresh server needs setup');
+  let r, r2; r = await anon('/api/me'); assert(r.needsSetup && !r.user); ok('fresh server needs setup');
   assert.strictEqual((await anon('/api/state')).status, 401); ok('state needs sign-in');
-  assert((await anon('/api/setup', { group: 'Test Group', name: 'a', password: 'longenough' })).ok === false); ok('short name rejected');
-  assert((await admin('/api/setup', { group: '1st Test', name: 'Alice', password: 'correct horse' })).ok); ok('setup creates admin');
-  assert.strictEqual((await anon('/api/setup', { group: 'x', name: 'Mallory', password: 'password123' })).status, 403); ok('setup cannot be repeated');
+  assert((await anon('/api/setup', { group: 'Test Group', name: 'a', email: 'a@example.com', password: 'longenough' })).ok === false); ok('short name rejected');
+  assert((await admin('/api/setup', { group: '1st Test', name: 'Alice', email: 'alice@example.com', password: 'correct horse' })).ok); ok('setup creates admin');
+  assert.strictEqual((await anon('/api/setup', { group: 'x', name: 'Mallory', email: 'mallory@example.com', password: 'password123' })).status, 403); ok('setup cannot be repeated');
+  r = await admin('/api/me'); assert.strictEqual(r.user.email, 'alice@example.com'); ok('account has its email');
   // CSRF guard
   const bad = await fetch(BASE + '/api/op', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'x' }, body: '{}' });
   assert.strictEqual(bad.status, 403); ok('requests without header refused');
   // invites
   r = await admin('/api/admin', { action: 'invite', role: 'leader' }); assert(r.code);
-  assert((await leader('/api/join', { code: r.code, name: 'Bob', password: 'bobs password' })).ok); ok('join with invite');
-  assert(!(await anon('/api/join', { code: r.code, name: 'Eve', password: 'evil password' })).ok); ok('invite is single use');
+  assert((await leader('/api/join', { code: r.code, name: 'Bob', email: 'bob@example.com', password: 'bobs password' })).ok); ok('join with invite');
+  assert(!(await anon('/api/join', { code: r.code, name: 'Eve', email: 'eve@example.com', password: 'evil password' })).ok); ok('invite is single use');
   assert.strictEqual((await leader('/api/op', { op: 'setReadyWarn', args: [10, 5], today })).status, 403);
   r = await admin('/api/op', { op: 'setReadyWarn', args: [10, 5], today }); assert(r.ok && r.state.settings.readyWarn.early === 10); ok('ready-stock warning days: admin only');
+  assert(!(await anon('/api/join', { code: 'x', name: 'NoMail', password: 'long enough pass' })).ok); ok('sign-up needs an email');
+  r = await admin('/api/admin', { action: 'invite', role: 'viewer' });
+  r2 = await anon('/api/join', { code: r.code, name: 'Dup', email: 'ALICE@example.com', password: 'long enough pass' }); assert(!r2.ok && /already has an account/.test(r2.error)); ok('email must be unique');
+  assert(!(await leader('/api/email', { email: 'nope' })).ok); assert((await leader('/api/email', { email: 'bob.new@example.com' })).ok); ok('people can change their own email');
   // shared (multi-use) links: leaders/viewers only, capped
   assert(!(await admin('/api/admin', { action: 'invite', role: 'admin', multi: true })).ok); ok('shared link cannot grant admin');
   r = await admin('/api/admin', { action: 'invite', role: 'viewer', multi: true, days: 3, max: 2 }); assert(r.ok && r.code); const sh = r.code;
   const s1 = client(), s2 = client(), s3 = client();
-  assert((await s1('/api/join', { code: sh, name: 'Shared One', password: 'shared pass 1' })).ok);
-  assert(!(await s2('/api/join', { code: sh, name: 'Shared One', password: 'shared pass 2' })).ok); // taken name must not use up a place
-  assert((await s2('/api/join', { code: sh, name: 'Shared Two', password: 'shared pass 2' })).ok);
-  r = await s3('/api/join', { code: sh, name: 'Shared Three', password: 'shared pass 3' }); assert(!r.ok && /as many people/.test(r.error)); ok('shared link: several sign-ups, then capped');
+  assert((await s1('/api/join', { code: sh, name: 'Shared One', email: 'shared.one@example.com', password: 'shared pass 1' })).ok);
+  assert(!(await s2('/api/join', { code: sh, name: 'Shared One', email: 'shared.x@example.com', password: 'shared pass 2' })).ok); // taken name must not use up a place
+  assert((await s2('/api/join', { code: sh, name: 'Shared Two', email: 'shared.two@example.com', password: 'shared pass 2' })).ok);
+  r = await s3('/api/join', { code: sh, name: 'Shared Three', email: 'shared.three@example.com', password: 'shared pass 3' }); assert(!r.ok && /as many people/.test(r.error)); ok('shared link: several sign-ups, then capped');
   assert((await s1('/api/me')).user.role === 'viewer'); ok('shared link gives the chosen role');
   r = await admin('/api/admin', { action: 'list' }); assert(r.invites.some(i => i.multi && i.uses === 2 && i.max_uses === 2));
   assert((await admin('/api/admin', { action: 'revokeInvite', id: r.invites.find(i => i.multi).id })).ok); ok('shared link can be revoked');
   r = await admin('/api/admin', { action: 'invite', role: 'viewer' });
-  assert((await viewer('/api/join', { code: r.code, name: 'Vic', password: 'vics password' })).ok);
+  assert((await viewer('/api/join', { code: r.code, name: 'Vic', email: 'vic@example.com', password: 'vics password' })).ok);
   assert((await leader('/api/admin', { action: 'list' })).status === 403); ok('leader cannot use admin API');
   assert.strictEqual((await leader('/api/admin', { action: 'digestGet' })).status, 403); ok('digest settings are admin-only');
   // inventory ops

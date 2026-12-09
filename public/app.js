@@ -90,14 +90,22 @@
     const join = authMode === 'join', code = join ? decodeURIComponent(location.hash.slice(6)) : '';
     if (needsSetup) return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>Set up your group</h2><p class="muted">You're the first person here, so you'll be the admin. You can invite the other leaders afterwards.</p>
       <form data-form="setup"><label>Group name</label><input name="group" placeholder="e.g. 1st Anytown Scouts" required>
-      <label>Your name</label><input name="name" autocomplete="username" required><label>Password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
+      <label>Your name</label><input name="name" autocomplete="username" required><label>Your email address</label><input type="email" name="email" autocomplete="email" placeholder="you@example.com" required><div class="small muted">Used for overdue-return reminders and nothing else.</div><label>Password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
       <div class="err"></div><button class="pri">Create group</button></form></div>`;
     if (join) return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>Join ${esc(groupName)}</h2><form data-form="join"><input type="hidden" name="code" value="${esc(code)}">
-      <label>Your name</label><input name="name" autocomplete="username" required><label>Choose a password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
+      <label>Your name</label><input name="name" autocomplete="username" required><label>Your email address</label><input type="email" name="email" autocomplete="email" placeholder="you@example.com" required><div class="small muted">Used for overdue-return reminders and nothing else.</div><label>Choose a password (8+ characters)</label><input type="password" name="password" autocomplete="new-password" minlength="8" required>
       <div class="err"></div><button class="pri">Join</button> <a href="#" data-act="authmode" data-v="">I already have an account</a></form></div>`;
     return `<div class="card auth"><img src="logo-white.png" alt="Scouts Australia" class="auth-logo"><h2>${esc(groupName || 'Scout Inventory')}</h2><form data-form="login"><label>Name</label><input name="name" autocomplete="username" required>
       <label>Password</label><input type="password" name="password" autocomplete="current-password" required><div class="err"></div><button class="pri">Sign in</button></form>
       <p class="small muted">New leader? Ask an admin for an invite link.</p></div>`;
+  }
+  // Everyone needs an email on their account. Older accounts are asked here, and the box can't be dismissed.
+  function needEmail() {
+    const d = $('#dlg'); if (d.open && d.dataset.need) return; if (d.open) return;
+    dialog(`<h2>Add your email address</h2><p class="small muted" style="margin-top:0">Every account needs one now. It's used to remind you about overdue returns of things you booked, and nothing else.</p><form><label>Email address</label><input type="email" name="email" autocomplete="email" placeholder="you@example.com" required><div class="err"></div><div class="row"><span class="sp"></span><button class="pri">Save</button></div></form>`,
+      async d2 => { const r = await api('/api/email', { email: d2.email }); if (r.ok) { me.email = r.email; toast('Saved'); render(); } return r; });
+    d.dataset.need = '1'; d.oncancel = e => e.preventDefault();
+    d.addEventListener('close', () => { delete d.dataset.need; d.oncancel = null; if (me && !me.email) setTimeout(needEmail, 0); }, { once: true });
   }
   function render() {
     if (S) L.migrateBundles(S);
@@ -106,6 +114,7 @@
     if (!me) { $('#nav').innerHTML = ''; $('#view').innerHTML = authView(); return; }
     if (!S) { $('#nav').innerHTML = ''; $('#view').innerHTML = '<p class="muted">Loading…</p>'; return; }
     const al = alertsNow();
+    if (!me.email) setTimeout(needEmail, 0);
     const urgent = al.filter(a => a.level !== 'info').length;
     const tabs = [['dashboard', 'Dashboard'], ['calendar', 'Calendar'], ['bookings', 'Bookings'], ['items', 'Items'], ['teams', 'Patrols & Events'], ['maint', 'Maintenance'], ['settings', 'Settings']];
     $('#nav').innerHTML = tabs.map(([k, n]) => `<button data-act="nav" data-v="${k}" class="${view === k ? 'on' : ''}">${n}${k === 'dashboard' && urgent ? `<span class="badge">${urgent}</span>` : ''}</button>`).join('');
@@ -803,12 +812,12 @@
     if (isAdmin() && !admData) loadAdmin();
     const roles = r => ['admin', 'leader', 'viewer'].map(x => `<option ${x === r ? 'selected' : ''}>${x}</option>`).join('');
     return `<h2>Settings</h2>
-    <div class="card"><div class="row"><b class="sp">${esc(me.name)}</b><span class="tag">${me.role}</span><button data-act="chpw">Change password</button><button data-act="logout">Sign out</button></div>
-      <div class="small muted" style="margin-top:.4rem">Admin: everything, plus team and data. Leader: bookings, items, maintenance. Viewer: look only.</div></div>
+    <div class="card"><div class="row"><b class="sp">${esc(me.name)}</b><span class="tag">${me.role}</span><button data-act="chemail">Change email</button><button data-act="chpw">Change password</button><button data-act="logout">Sign out</button></div>
+      <div class="small" style="margin-top:.4rem">✉ ${esc(me.email || 'no email yet')}</div><div class="small muted" style="margin-top:.4rem">Admin: everything, plus team and data. Leader: bookings, items, maintenance. Viewer: look only.</div></div>
     <div class="card"><label style="margin-top:0">"Coming up" window – warn about bookings and returns within (days) <span class="muted">(this device)</span></label><input type="number" id="soon" min="1" max="60" value="${prefs.soonDays}" style="max-width:120px">
       <label>Browser notifications <span class="muted">(this device)</span></label><div class="row"><span>${prefs.notify && perm === 'granted' ? '<span class="tag grn">on</span>' : '<span class="tag">off</span>'}</span>
       <button data-act="notify">${prefs.notify ? 'Turn off' : 'Turn on'}</button><span class="small muted">Pops up urgent alerts while the page is open.</span></div></div>
-    ${isAdmin() ? `<h3>Team</h3><div class="card">${admData ? `<table>${admData.users.map(u => `<tr><td>${esc(u.name)}</td><td><select data-role="${u.id}" style="width:auto">${roles(u.role)}</select></td><td style="text-align:right"><button class="sm" data-act="resetpw" data-id="${u.id}">Reset password</button> <button class="sm dng" data-act="rmuser" data-id="${u.id}">Remove</button></td></tr>`).join('')}</table>
+    ${isAdmin() ? `<h3>Team</h3><div class="card">${admData ? `<table>${admData.users.map(u => `<tr><td>${esc(u.name)}<div class="small ${u.email ? 'muted' : ''}" style="${u.email ? '' : 'color:#b3261e'}">${u.email ? esc(u.email) : 'no email yet'} <a href="#" data-act="setemail" data-id="${u.id}">${u.email ? 'change' : 'set'}</a></div></td><td><select data-role="${u.id}" style="width:auto">${roles(u.role)}</select></td><td style="text-align:right"><button class="sm" data-act="resetpw" data-id="${u.id}">Reset password</button> <button class="sm dng" data-act="rmuser" data-id="${u.id}">Remove</button></td></tr>`).join('')}</table>
       ${admData.invites.length ? `<h3>Pending invites</h3>${admData.invites.map(i => `<div class="row small"><span class="sp">${i.multi ? `shared ${i.role} link (${i.uses} of ${i.max_uses} used)` : i.role} · expires ${fd(L.toISO(new Date(i.expires * 1000)))} · by ${esc(i.created_by)}</span><button class="sm" data-act="revoke" data-id="${i.id}">Revoke</button></div>`).join('')}` : ''}
       <div class="row" style="margin-top:.6rem"><select id="invrole" style="width:auto"><option>leader</option><option>viewer</option><option>admin</option></select><button class="pri" data-act="invite">+ Create invite link</button></div>
       <div class="small muted" style="margin-top:.3rem">One person per link – it stops working once used.</div>
@@ -992,6 +1001,8 @@
     },
     authmode: e => { authMode = e.v; history.replaceState(null, '', location.pathname); render(); },
     logout: async () => { await api('/api/logout', {}); me = null; S = null; admData = null; render(); },
+    chemail: () => dialog(`<h2>Change email</h2><form><label>Email address</label><input type="email" name="email" value="${esc(me.email || '')}" required><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`, async d => { const r = await api('/api/email', { email: d.email }); if (r.ok) { me.email = r.email; toast('Saved'); render(); loadAdmin(); } return r; }),
+    setemail: async e => { const v = prompt('Email address for this person:'); if (!v) return; const r = await api('/api/admin', { action: 'setEmail', id: e.id, email: v }); if (!r.ok) toast(r.error); loadAdmin(); },
     chpw: () => dialog('<h2>Change password</h2><form><label>Current password</label><input type="password" name="old" required><label>New password (8+ characters)</label><input type="password" name="new" minlength="8" required><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Change</button></div></form>', async d => { const r = await api('/api/password', d); if (r.ok) toast('Password changed'); return r; }),
     invite: async () => {
       const r = await api('/api/admin', { action: 'invite', role: $('#invrole').value }); if (!r.ok) return toast(r.error);

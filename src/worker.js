@@ -40,24 +40,26 @@ async function newSession(env, userId, url) {
 async function currentUser(env, req) {
   const m = /(?:^|;\s*)sid=([0-9a-f]{64})/.exec(req.headers.get('cookie') || '');
   if (!m) return null;
-  return await env.DB.prepare('SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?')
+  return await env.DB.prepare('SELECT u.id,u.name,u.role,u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?')
     .bind(await sha(m[1]), Math.floor(Date.now() / 1000)).first();
 }
 const group = async env => ((await env.DB.prepare("SELECT value FROM meta WHERE key='group'").first()) || {}).value || '';
 const userCount = async env => (await env.DB.prepare('SELECT COUNT(*) c FROM users').first()).c;
 
 const cleanName = n => String(n || '').trim().replace(/\s+/g, ' ');
+const cleanEmail = e => String(e || '').trim().toLowerCase();
+const emailErr = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length <= 120 ? '' : 'Enter a valid email address.';
 function checkCreds(name, pw) {
   if (!/^[\p{L}\p{N} ._'-]{2,40}$/u.test(name)) return 'Name must be 2–40 letters, numbers or spaces.';
   if (typeof pw !== 'string' || pw.length < 8) return 'Password must be at least 8 characters.';
   if (pw.length > 200) return 'Password is too long.';
   return '';
 }
-async function createUser(env, name, pw, role) {
+async function createUser(env, name, pw, role, email) {
   const salt = rand(16);
   try {
-    const r = await env.DB.prepare('INSERT INTO users (name,salt,pw_hash,role,created) VALUES (?,?,?,?,?)')
-      .bind(name, salt, await hashPw(pw, salt), role, Math.floor(Date.now() / 1000)).run();
+    const r = await env.DB.prepare('INSERT INTO users (name,salt,pw_hash,role,created,email) VALUES (?,?,?,?,?,?)')
+      .bind(name, salt, await hashPw(pw, salt), role, Math.floor(Date.now() / 1000), email || '').run();
     return r.meta.last_row_id;
   } catch (e) { return null; }
 }
@@ -155,20 +157,29 @@ async function runDigest(env, force) {
 // Overdue return reminders: runs on the daily cron, separate from the summary, and repeats every `every` days per booking.
 async function runOverdue(env) {
   const cfg = await getDigest(env);
-  if (!cfg.enabled || !cfg.overdue || !cfg.to.length) return { ok: true, skipped: 'off' };
+  if (!cfg.enabled || !cfg.overdue) return { ok: true, skipped: 'off' };
   const today = localToday(cfg.tz);
   const state = JSON.parse((await env.DB.prepare('SELECT json FROM state WHERE id=1').first()).json);
   L.migrateBundles(state);
   const row = await env.DB.prepare("SELECT value FROM meta WHERE key='reminded'").first(), reminded = row ? JSON.parse(row.value) : {};
-  const m = L.overdueReminder(state, today, reminded, cfg.every, await group(env));
+  const gname = await group(env), m = L.overdueReminder(state, today, reminded, cfg.every, gname);
   if (!m) return { ok: true, skipped: 'nothing overdue' };
-  const r = await sendEmail(env, cfg.to, m.subject, m.text, m.html);
-  if (r.ok) {
+  let sent = 0, last = { ok: true };
+  if (cfg.to.length) { last = await sendEmail(env, cfg.to, m.subject, m.text, m.html); if (last.ok) sent++; }
+  // the person who made each booking gets their own list too (unless they're already on the summary list)
+  const by = {}; for (const r of m.rows) if (r.by) (by[r.by.toLowerCase()] = by[r.by.toLowerCase()] || []).push(r);
+  for (const [who, rows] of Object.entries(by)) {
+    const u = await env.DB.prepare('SELECT email FROM users WHERE lower(name)=?').bind(who).first();
+    if (!u || !u.email || cfg.to.includes(u.email.toLowerCase())) continue;
+    const pm = m.mail(rows, 'These items you booked have not come back yet:');
+    const r = await sendEmail(env, [u.email], pm.subject, pm.text, pm.html); last = r; if (r.ok) sent++;
+  }
+  if (sent) {
     const live = {}; for (const b of state.bookings) if (b.status === 'out' && reminded[b.id]) live[b.id] = reminded[b.id]; // forget returned ones
     for (const id of m.ids) live[id] = today;
     await env.DB.prepare("INSERT OR REPLACE INTO meta (key,value) VALUES ('reminded',?)").bind(JSON.stringify(live)).run();
   }
-  return Object.assign(r, { count: m.count });
+  return Object.assign(last, { count: m.count, sent });
 }
 
 async function admin(env, user, body, url) {
@@ -176,7 +187,7 @@ async function admin(env, user, body, url) {
   const id = parseInt(body.id, 10);
   switch (body.action) {
     case 'list': {
-      const users = (await env.DB.prepare('SELECT id,name,role FROM users ORDER BY name').all()).results;
+      const users = (await env.DB.prepare('SELECT id,name,role,email FROM users ORDER BY name').all()).results;
       const invites = (await env.DB.prepare('SELECT id,role,expires,created_by,multi,max_uses,uses FROM invites WHERE expires>? ORDER BY id').bind(Math.floor(Date.now() / 1000)).all()).results;
       return json({ ok: true, users, invites });
     }
@@ -188,6 +199,11 @@ async function admin(env, user, body, url) {
       await env.DB.prepare('INSERT INTO invites (code_hash,role,expires,created_by,multi,max_uses) VALUES (?,?,?,?,?,?)')
         .bind(await sha(code), body.role, Math.floor(Date.now() / 1000) + (multi ? days : 7) * 86400, user.name, multi ? 1 : 0, max).run();
       return json({ ok: true, code });
+    }
+    case 'setEmail': {
+      const email = cleanEmail(body.email), err = emailErr(email); if (err) return fail(err);
+      if (await env.DB.prepare('SELECT 1 FROM users WHERE lower(email)=? AND id<>?').bind(email, id).first()) return fail('That email address already has an account.');
+      await env.DB.prepare('UPDATE users SET email=? WHERE id=?').bind(email, id).run(); return json({ ok: true });
     }
     case 'revokeInvite': await env.DB.prepare('DELETE FROM invites WHERE id=?').bind(id).run(); return json({ ok: true });
     case 'setRole': case 'remove': {
@@ -238,22 +254,23 @@ async function handle(req, env) {
 
   if (path === '/api/me' && req.method === 'GET') {
     const user = await currentUser(env, req);
-    return json({ ok: true, needsSetup: (await userCount(env)) === 0, group: await group(env), user: user && { name: user.name, role: user.role } });
+    return json({ ok: true, needsSetup: (await userCount(env)) === 0, group: await group(env), user: user && { name: user.name, role: user.role, email: user.email || '' } });
   }
   if (path === '/api/setup' && req.method === 'POST') {
     if ((await userCount(env)) > 0) return fail('Already set up.', 403);
-    const name = cleanName(body.name), err = checkCreds(name, body.password);
+    const name = cleanName(body.name), email = cleanEmail(body.email), err = checkCreds(name, body.password) || emailErr(email);
     if (err) return fail(err);
     const gname = cleanName(body.group).slice(0, 60) || 'Scout Group';
-    const uid = await createUser(env, name, body.password, 'admin');
+    const uid = await createUser(env, name, body.password, 'admin', email);
     if (!uid) return fail('Could not create the account.');
     await env.DB.prepare("INSERT OR REPLACE INTO meta (key,value) VALUES ('group',?)").bind(gname).run();
     return json({ ok: true }, 200, { 'set-cookie': await newSession(env, uid, url) });
   }
   if (path === '/api/login' && req.method === 'POST') return login(env, req, url, body);
   if (path === '/api/join' && req.method === 'POST') {
-    const name = cleanName(body.name), err = checkCreds(name, body.password);
+    const name = cleanName(body.name), email = cleanEmail(body.email), err = checkCreds(name, body.password) || emailErr(email);
     if (err) return fail(err);
+    if (await env.DB.prepare('SELECT 1 FROM users WHERE lower(email)=?').bind(email).first()) return fail('That email address already has an account.');
     const h = await sha(String(body.code || '').trim().toLowerCase());
     const inv = await env.DB.prepare('SELECT * FROM invites WHERE code_hash=? AND expires>?').bind(h, Math.floor(Date.now() / 1000)).first();
     if (!inv) return fail('This invite link is invalid or has expired. Ask an admin for a new one.');
@@ -261,11 +278,11 @@ async function handle(req, env) {
       if (inv.role === 'admin') return fail('This invite link is invalid or has expired. Ask an admin for a new one.');
       const t = await env.DB.prepare('UPDATE invites SET uses=uses+1 WHERE id=? AND uses<max_uses').bind(inv.id).run();
       if (!t.meta.changes) return fail('This shared link has been used by as many people as it allows. Ask an admin for a new one.');
-      const uid = await createUser(env, name, body.password, inv.role);
+      const uid = await createUser(env, name, body.password, inv.role, email);
       if (!uid) { await env.DB.prepare('UPDATE invites SET uses=uses-1 WHERE id=?').bind(inv.id).run(); return fail('That name is already taken.'); }
       return json({ ok: true }, 200, { 'set-cookie': await newSession(env, uid, url) });
     }
-    const uid = await createUser(env, name, body.password, inv.role);
+    const uid = await createUser(env, name, body.password, inv.role, email);
     if (!uid) return fail('That name is already taken.');
     await env.DB.prepare('DELETE FROM invites WHERE id=?').bind(inv.id).run();
     return json({ ok: true }, 200, { 'set-cookie': await newSession(env, uid, url) });
@@ -285,6 +302,14 @@ async function handle(req, env) {
     if (since === row.version) return json({ ok: true, unchanged: true, version: row.version });
     return json({ ok: true, version: row.version, state: JSON.parse(row.json) });
   }
+  if (path === '/api/email' && req.method === 'POST') {
+    const email = cleanEmail(body.email), err = emailErr(email); if (err) return fail(err);
+    const other = await env.DB.prepare('SELECT id FROM users WHERE lower(email)=? AND id<>?').bind(email, user.id).first();
+    if (other) return fail('That email address already has an account.');
+    await env.DB.prepare('UPDATE users SET email=? WHERE id=?').bind(email, user.id).run();
+    return json({ ok: true, email });
+  }
+  if (path === '/api/op' && req.method === 'POST' && !user.email) return fail('Add your email address first (you will be asked when the page reloads).', 403);
   if (path === '/api/op' && req.method === 'POST') return applyOp(env, user, body.op, body.args, body.today);
   if (path === '/api/password' && req.method === 'POST') {
     const u = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(user.id).first();

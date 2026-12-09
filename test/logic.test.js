@@ -500,6 +500,7 @@ t('low stock counts only ready units; overdue reminders repeat every N days', ()
   const m = L.overdueReminder(s, '2026-12-04', {}, 2, 'Scouts'); assert(m && m.ids[0] === b.id && /Owls/.test(m.text) && /1 overdue/.test(m.subject));
   assert.strictEqual(L.overdueReminder(s, '2026-12-05', { [b.id]: '2026-12-04' }, 2), null); // reminded yesterday
   assert(L.overdueReminder(s, '2026-12-06', { [b.id]: '2026-12-04' }, 2)); // two days on
+  assert.strictEqual(m.rows[0].by, b.createdBy); assert(/you booked/.test(m.mail(m.rows, 'These items you booked have not come back yet:').text)); // per-booker emails
 });
 t('booking more than is ready is allowed, with a heads-up 2 weeks out and an escalation a week out', () => {
   const { s } = mk();
