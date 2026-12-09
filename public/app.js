@@ -216,7 +216,8 @@
       : b.status === 'out' ? `<button class="sm pri" data-act="return" data-id="${b.id}">Return</button>` : '';
     const edt = canEdit(b) ? `<button class="sm" data-act="editbooking" data-id="${b.id}">✎ Edit</button>` : '';
     return `<div class="card row"><div class="sp"><b>${b.qty}× ${esc(it.name)}</b> ${bookingStatus(b)}${b.status === 'out' && b.returned ? ` <span class="tag amb">${left} still out</span>` : ''}
-      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>${members(b)}${partners(b)}${checkSummary(b)}${stateSummary(b)}</div>${edt}${btns}</div>`;
+      <div class="small muted">${esc(b.borrower)}${b.purpose ? ' · ' + esc(b.purpose) : ''} · ${fd(b.start)} → ${fd(b.end)}</div>
+      ${b.createdBy ? `<div class="small muted">👤 Responsible: ${esc(b.createdBy)}${canEdit(b) ? ` · <a href="#" data-act="handover" data-id="${b.id}">hand over</a>` : ''}</div>` : ''}${members(b)}${partners(b)}${checkSummary(b)}${stateSummary(b)}</div>${edt}${btns}</div>`;
   }
   function bookings() {
     const t = todayStr();
@@ -537,9 +538,11 @@
       .map(b => ({ item: (item(b.itemId) || { name: '(deleted)' }).name, qty: b.qty - (b.returned || 0) || b.qty, who: b.assign.type === 'eventPatrol' ? b.borrower.replace(/^.*? – /, '') : 'Whole event', status: b.status, end: b.end }));
     return rows.sort((a, b) => a.item.localeCompare(b.item) || a.who.localeCompare(b.who));
   }
+  // who is responsible for getting this event's gear back
+  function resp(ev) { const n = [...new Set(S.bookings.filter(b => (b.status === 'booked' || b.status === 'out') && b.assign && b.assign.eventId === ev.id && b.createdBy).map(b => b.createdBy))].sort(); return n.length ? ' · Responsible: ' + esc(n.join(', ')) : ''; }
   function packingHtml(ev) {
     const rows = packingRows(ev), total = rows.reduce((n, r) => n + r.qty, 0);
-    return `<h2 style="margin:0">${esc(ev.name)} – packing list</h2><div class="small muted" style="margin-bottom:.6rem">${ev.start ? fd(ev.start) + (ev.end && ev.end !== ev.start ? ' → ' + fd(ev.end) : '') + ' · ' : ''}${esc(groupName)} · printed ${fd(todayStr())}</div>`
+    return `<h2 style="margin:0">${esc(ev.name)} – packing list</h2><div class="small muted" style="margin-bottom:.6rem">${ev.start ? fd(ev.start) + (ev.end && ev.end !== ev.start ? ' → ' + fd(ev.end) : '') + ' · ' : ''}${esc(groupName)} · printed ${fd(todayStr())}${resp(ev)}</div>`
       + (rows.length ? `<table class="pack"><tr><th>Item</th><th>Qty</th><th>For</th><th>Return by</th><th>Packed</th><th>Back</th></tr>${rows.map(r => `<tr><td>${esc(r.item)}</td><td>${r.qty}</td><td>${esc(r.who)}</td><td>${fd(r.end)}</td><td class="box">${r.status === 'out' ? '✔ out' : '☐'}</td><td class="box">☐</td></tr>`).join('')}</table><p class="small muted">${rows.length} line${rows.length === 1 ? '' : 's'}, ${total} item${total === 1 ? '' : 's'} in total.</p>` : '<p class="muted">Nothing is booked for this event yet.</p>');
   }
   function packingList(id) {
@@ -1001,6 +1004,11 @@
     },
     authmode: e => { authMode = e.v; history.replaceState(null, '', location.pathname); render(); },
     logout: async () => { await api('/api/logout', {}); me = null; S = null; admData = null; render(); },
+    handover: async e => {
+      const b = S.bookings.find(x => x.id === e.id); if (!b) return; const r = await api('/api/people', {}); if (!r.ok) return toast(r.error);
+      dialog(`<h2>Hand over responsibility</h2><p class="small muted" style="margin-top:0">${esc(b.borrower)} – the person responsible gets the overdue reminders and is expected to make sure everything comes back.</p><form><label>Who is responsible?</label><select name="who">${r.people.map(n => `<option ${n === b.createdBy ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Hand over</button></div></form>`,
+        d => call('setResponsible', b.id, d.who));
+    },
     chemail: () => dialog(`<h2>Change email</h2><form><label>Email address</label><input type="email" name="email" value="${esc(me.email || '')}" required><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Save</button></div></form>`, async d => { const r = await api('/api/email', { email: d.email }); if (r.ok) { me.email = r.email; toast('Saved'); render(); loadAdmin(); } return r; }),
     setemail: async e => { const v = prompt('Email address for this person:'); if (!v) return; const r = await api('/api/admin', { action: 'setEmail', id: e.id, email: v }); if (!r.ok) toast(r.error); loadAdmin(); },
     chpw: () => dialog('<h2>Change password</h2><form><label>Current password</label><input type="password" name="old" required><label>New password (8+ characters)</label><input type="password" name="new" minlength="8" required><div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Change</button></div></form>', async d => { const r = await api('/api/password', d); if (r.ok) toast('Password changed'); return r; }),

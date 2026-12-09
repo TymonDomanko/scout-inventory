@@ -17,7 +17,7 @@ function same(a, b) { if (a.length !== b.length) return false; let r = 0; for (l
 const RANK = { viewer: 0, leader: 1, admin: 2 };
 // operation -> minimum role
 const OPS = {
-  saveItem: 'leader', createBooking: 'leader', createBookings: 'leader', checkOutMany: 'leader', returnMany: 'leader', cancelBooking: 'leader', editBooking: 'leader', checkOut: 'leader', returnBooking: 'leader',
+  saveItem: 'leader', createBooking: 'leader', createBookings: 'leader', checkOutMany: 'leader', returnMany: 'leader', cancelBooking: 'leader', editBooking: 'leader', setResponsible: 'leader', checkOut: 'leader', returnBooking: 'leader',
   reportIssue: 'leader', reportUnitIssue: 'leader', setLevels: 'leader', moveState: 'leader', scanCheckOut: 'leader', resolveIssue: 'leader', addTask: 'leader', deleteTask: 'leader', completeTask: 'leader',
   saveKit: 'leader', deleteKit: 'leader', savePatrol: 'leader', deletePatrol: 'leader', saveEvent: 'leader', deleteEvent: 'leader', saveEventPatrol: 'leader', moveEventReturn: 'leader', deleteEventPatrol: 'leader',
   deleteItem: 'admin', setReadyWarn: 'admin', replaceState: 'admin',
@@ -85,6 +85,11 @@ async function applyOp(env, user, op, args, today) {
   if (!(op in OPS)) return fail('Unknown action.');
   if (RANK[user.role] < RANK[OPS[op]]) return fail('Your role does not allow that.', 403);
   if (!Array.isArray(args) || args.length > 6) return fail('Bad request.');
+  if (op === 'setResponsible') { // only a real leader or admin can be made responsible; use the name as stored
+    const u = await env.DB.prepare('SELECT name,role FROM users WHERE lower(name)=lower(?)').bind(String(args[1] || '').trim()).first();
+    if (!u || u.role === 'viewer') return fail('Choose a leader or admin.');
+    args = [args[0], u.name];
+  }
   if (!/^\d{4}-\d\d-\d\d$/.test(today) || Math.abs(L.diffDays(L.toISO(new Date()), today)) > 2) return fail('Your device clock looks wrong.');
   for (let attempt = 0; attempt < 6; attempt++) {
     const row = await env.DB.prepare('SELECT json,version FROM state WHERE id=1').first();
@@ -301,6 +306,10 @@ async function handle(req, env) {
     const row = await env.DB.prepare('SELECT json,version FROM state WHERE id=1').first();
     if (since === row.version) return json({ ok: true, unchanged: true, version: row.version });
     return json({ ok: true, version: row.version, state: JSON.parse(row.json) });
+  }
+  if (path === '/api/people' && req.method === 'POST') { // names only, for choosing who is responsible
+    const us = (await env.DB.prepare("SELECT name,role FROM users WHERE role<>'viewer' ORDER BY name").all()).results;
+    return json({ ok: true, people: us.map(u => u.name) });
   }
   if (path === '/api/email' && req.method === 'POST') {
     const email = cleanEmail(body.email), err = emailErr(email); if (err) return fail(err);

@@ -70,6 +70,11 @@ let n = 0; const ok = m => console.log('ok -', m, ++n);
   assert((await viewer('/api/op', { op: 'savePatrol', args: [{ name: 'X' }], today })).status === 403); ok('viewer cannot add patrols');
   r = await leader('/api/op', { op: 'createBooking', args: [{ itemId: id, qty: 1, start: today, end: today, assign: { type: 'eventPatrol', eventId: evId, epId } }], today });
   assert(r.ok && r.booking.borrower === 'Camp – Owls'); ok('book for an event patrol');
+  { const pe = (await admin('/api/people', {})).people; assert(pe.includes('Bob') && pe.includes('Alice') && !pe.includes('Vic')); }
+  assert(!(await leader('/api/op', { op: 'setResponsible', args: [r.booking.id, 'Vic'], today })).ok); // viewers can't be responsible
+  assert((await leader('/api/op', { op: 'setResponsible', args: [r.booking.id, 'alice'], today })).ok);
+  assert(!(await leader('/api/op', { op: 'setResponsible', args: [r.booking.id, 'Bob'], today })).ok); // Bob handed it away
+  r2 = await admin('/api/op', { op: 'setResponsible', args: [r.booking.id, 'Bob'], today }); assert(r2.ok && r2.state.bookings.find(x => x.id === r.booking.id).createdBy === 'Bob'); ok('hand over responsibility');
   assert((await leader('/api/op', { op: 'cancelBooking', args: [r.booking.id], today })).ok);
   // mass booking through the API
   r = await leader('/api/op', { op: 'saveItem', args: [{ name: 'Gas stove', total: 2 }], today }); const stoveId = r.state.items.find(i => i.name === 'Gas stove').id;
