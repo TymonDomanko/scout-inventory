@@ -536,4 +536,18 @@ t('standard kits: named lists of items and quantities', () => {
   const k2 = L.saveKit(s, { name: 'Tents', lines: [{ itemId: tents.id, qty: 1 }] }, T).id;
   assert(L.deleteKit(s, k2, T).ok && !L.deleteKit(s, k2, T).ok);
 });
+t('handing a booking over: the person responsible or an admin; bundle partners go too', () => {
+  const { s, tents } = mk();
+  const stove = L.saveItem(s, { name: 'Stove', total: 3 }, T).item;
+  L.saveItem(s, { id: tents.id, name: tents.name, total: tents.total, needs: [{ itemId: stove.id, per: 1 }] }, T);
+  s.actor = 'Sam'; s.actorRole = 'leader';
+  assert(L.createBooking(s, { itemId: tents.id, qty: 1, start: '2026-12-10', end: '2026-12-12', borrower: 'Beavers' }, T).ok);
+  const b = s.bookings.find(x => x.itemId === tents.id);
+  s.actor = 'Alex'; assert(!L.setResponsible(s, b.id, 'Alex', T).ok);
+  s.actor = 'Sam'; assert(L.setResponsible(s, b.id, 'Alex', T).ok);
+  assert(s.bookings.every(x => x.createdBy === 'Alex')); // the bundled stove moved with it
+  s.actor = 'Sam'; assert(!L.setResponsible(s, b.id, 'Sam', T).ok); // Sam no longer responsible
+  s.actor = 'Alex'; assert(L.cancelBooking(s, b.id, T).ok); // and Alex now is
+  assert(!L.setResponsible(s, b.id, 'Sam', T).ok); // cancelled bookings can't be handed over
+});
 console.log(n + ' tests passed');

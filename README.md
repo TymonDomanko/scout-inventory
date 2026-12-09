@@ -152,3 +152,7 @@ Settings → Team has two kinds of invite. The normal link is for one person and
 Every account now has an email address. It's required when setting up the group and when joining from an invite link. Accounts made before this are asked for one the next time they open the app (the box can't be dismissed, and the server refuses changes until it's filled in). People can change theirs under Settings → Change email, and admins can set or change anyone's in the team list. Addresses are unique. Adds migration `0003_user_email.sql`, applied by `npm run deploy`.
 
 **Overdue emails to the booker:** with "Also email when something is overdue" on, the person who made a late booking now gets their own reminder for the items they booked (as well as the summary addresses), repeating every N days until it's back.
+
+## Who is responsible
+
+Each booking shows **👤 Responsible: name** (the person who made it). They get the overdue reminders and are expected to make sure everything comes back. Admins, or the person currently responsible, can press **hand over** and choose another leader or admin (viewers can't be chosen); bundled items move together, and the change is logged. Event packing lists show who is responsible for the event's gear.

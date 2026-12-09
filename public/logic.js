@@ -536,6 +536,17 @@
     }
     return { ok: true, count: bookings.length, bookings };
   }
+  // Hand a booking over: whoever is responsible for getting it back. Admins, or the person currently responsible. Bundle partners go too.
+  function setResponsible(s, id, name, today) {
+    const b = s.bookings.find(x => x.id === id);
+    if (!b || (b.status !== 'booked' && b.status !== 'out')) return { ok: false, error: 'Only bookings that are waiting or out can be handed over.' };
+    if (s.actorRole && s.actorRole !== 'admin' && !(b.createdBy && b.createdBy === s.actor))
+      return { ok: false, error: 'Only the person responsible, or an admin, can hand this over.' };
+    name = String(name || '').trim(); if (!name) return { ok: false, error: 'Choose who is responsible.' };
+    const all = b.bundleGroup ? s.bookings.filter(x => x.bundleGroup === b.bundleGroup && (x.status === 'booked' || x.status === 'out')) : [b];
+    all.forEach(x => { x.createdBy = name; });
+    log(s, `${name} is now responsible for ${b.borrower}'s booking` + (all.length > 1 ? ` (${all.length} bundled items)` : ''), today); return { ok: true, count: all.length };
+  }
   function cancelBooking(s, id, today) {
     const b = s.bookings.find(x => x.id === id);
     if (!b || b.status !== 'booked') return { ok: false, error: 'Only bookings not yet collected can be cancelled.' };
@@ -747,7 +758,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { saveKit, deleteKit, readyWarn, setReadyWarn, parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { setResponsible, saveKit, deleteKit, readyWarn, setReadyWarn, parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     overdueReminder, taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };
