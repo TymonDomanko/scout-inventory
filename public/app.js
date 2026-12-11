@@ -41,7 +41,7 @@
     render(); notifyUrgent(); openFromHash();
   }
   const now = new Date();
-  let view = 'dashboard', cal = { y: now.getFullYear(), m: now.getMonth(), item: '' }, bkTab = 'active', q = '';
+  let view = 'dashboard', cal = { y: now.getFullYear(), m: now.getMonth(), item: '' }, bkTab = 'active', q = '', catf = '';
 
   function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2500); }
   const item = id => S.items.find(i => i.id === id);
@@ -586,6 +586,37 @@
     b.onclick = async () => { if (!confirm('Delete this?')) return; const r = await call(b.dataset.del, b.dataset.a, ...(b.dataset.b ? [b.dataset.b] : [])); if (r.ok) closeDlg(); else $('#dlg .err').textContent = r.error; };
   }
 
+  /* categories and printable sheets (e.g. everything for hiking, with blank columns to write patrol names in) */
+  const categories = () => [...new Set(S.items.map(i => (i.category || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  function sheetHtml(cats, o) {
+    const sel = S.items.filter(i => cats.includes((i.category || '').trim() || '__none__')).sort((a, b) => ((a.category || '~').localeCompare(b.category || '~')) || a.name.localeCompare(b.name));
+    const heads = o.heads, ncol = Math.max(1, Math.min(12, Math.max(o.cols, heads.length))), cols = Array.from({ length: ncol }, (_, k) => heads[k] || '');
+    const many = new Set(sel.map(i => i.category || '')).size > 1, title = o.title || cats.map(c => c === '__none__' ? 'Uncategorised' : c).join(' & ');
+    let last = null, body = '';
+    for (const i of sel) {
+      if (many && (i.category || '') !== last) { last = i.category || ''; body += `<tr class="grp"><td colspan="${2 + (o.qty ? 1 : 0) + ncol}">${esc(last || 'Uncategorised')}</td></tr>`; }
+      body += `<tr><td class="nm">${esc(i.name)}${i.code ? ` <span class="small muted">${esc(i.code)}</span>` : ''}</td>${o.qty ? `<td class="q">${i.total}</td>` : ''}${cols.map(() => '<td class="blank"></td>').join('')}</tr>`;
+    }
+    return `<h2 style="margin:0">${esc(title)}</h2><div class="small muted" style="margin-bottom:.6rem">${esc(groupName)} · printed ${fd(todayStr())} · ${sel.length} item${sel.length === 1 ? '' : 's'}</div>
+      <table class="sheet"><tr><th class="nm">Item</th>${o.qty ? '<th class="q">Qty</th>' : ''}${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${body}</table>`;
+  }
+  function sheetForm() {
+    const cs = categories(), none = S.items.filter(i => !(i.category || '').trim()).length;
+    if (!S.items.length) return toast('Add an item first.');
+    dialog(`<h2>Print a sheet</h2><p class="small muted" style="margin-top:0">A list of the gear in the categories you tick, with blank columns to write patrol names in and mark things off. Fill it in on paper later.</p><form>
+      <label style="margin-top:0">Which categories?</label>
+      ${cs.map(c => `<label style="display:flex;gap:.5rem;align-items:center;color:inherit;margin:.25rem 0"><input type="checkbox" name="c_${esc(c)}"> ${esc(c)} <span class="muted small">(${S.items.filter(i => (i.category || '').trim() === c).length})</span></label>`).join('')}
+      ${none ? `<label style="display:flex;gap:.5rem;align-items:center;color:inherit;margin:.25rem 0"><input type="checkbox" name="c___none__"> Uncategorised <span class="muted small">(${none})</span></label>` : ''}
+      <div class="two"><div><label>Blank columns</label><input type="number" name="cols" min="1" max="12" value="4"></div><div><label style="margin-top:.7rem">&nbsp;</label><label style="display:flex;gap:.5rem;align-items:center;color:inherit"><input type="checkbox" name="qty" checked> Show quantity owned</label></div></div>
+      <label>Column headings (optional, separated by commas)</label><input name="heads" placeholder="e.g. Eagles, Hawks, Owls – or leave empty">
+      <label>Title (optional)</label><input name="title" placeholder="e.g. Hiking gear">
+      <div class="err"></div><div class="row"><span class="sp"></span><button type="button" data-close>Cancel</button><button class="pri">Print</button></div></form>`,
+      d => {
+        const picked = Object.keys(d).filter(k => k.startsWith('c_')).map(k => k.slice(2)); if (!picked.length) return { ok: false, error: 'Tick at least one category.' };
+        printHtml(sheetHtml(picked, { cols: parseInt(d.cols, 10) || 4, qty: d.qty === 'on', heads: String(d.heads || '').split(',').map(x => x.trim()).filter(Boolean), title: (d.title || '').trim() }));
+        return { ok: true };
+      });
+  }
   /* standard kits */
   function kitsCard() {
     const ks = (S.kits || []).slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -610,11 +641,11 @@
   /* items */
   function items() {
     const t = todayStr(), qq = q.toLowerCase();
-    const xs = S.items.filter(i => !qq || (i.name + ' ' + i.code + ' ' + i.category + ' ' + i.location).toLowerCase().includes(qq)).sort((a, b) => a.name.localeCompare(b.name));
-    return `<div class="row"><h2 class="sp">Items</h2><button data-act="allqr">🏷 QR labels</button><button class="pri" data-act="additem">+ Add item</button></div>
+    const xs = S.items.filter(i => (!catf || (catf === '__none__' ? !i.category : i.category === catf)) && (!qq || (i.name + ' ' + i.code + ' ' + i.category + ' ' + i.location).toLowerCase().includes(qq))).sort((a, b) => a.name.localeCompare(b.name));
+    return `<div class="row"><h2 class="sp">Items</h2><button data-act="sheet">🖨 Print sheet</button><button data-act="allqr">🏷 QR labels</button><button class="pri" data-act="additem">+ Add item</button></div>
     ${kitsCard()}
     ${(() => { const v = L.totalValue(S); return v.total || S.items.some(i => typeof i.value === 'number') ? `<div class="small muted" style="margin:.2rem 0 .5rem">💲 Equipment value: <b>${money(v.total)}</b>${v.missing ? ` · ${v.missing} item${v.missing === 1 ? ' has' : 's have'} no value entered` : ''}</div>` : ''; })()}
-    <input id="q" placeholder="Search name, code, category, location…" value="${esc(q)}" style="margin-bottom:.5rem">
+    <div class="row" style="margin-bottom:.5rem"><input id="q" class="sp" placeholder="Search name, code, category, location…" value="${esc(q)}">${categories().length ? `<select id="catf" style="width:auto;max-width:11rem"><option value="">All categories</option>${categories().map(c => `<option ${catf === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__none__" ${catf === '__none__' ? 'selected' : ''}>(none)</option></select>` : ''}</div>
     ${xs.map(i => { const s = L.stock(i, S.bookings, t), p = n => (n / i.total * 100).toFixed(1) + '%';
       return `<div class="card row" data-act="item" data-id="${i.id}" style="cursor:pointer"><div class="sp"><b>${esc(i.name)}</b> ${i.code ? `<span class="tag">${esc(i.code)}</span>` : ''}${i.checklistRequired ? ' <span class="tag amb">✔ checklist required</span>' : ''}${alsoTag(i)}${i.category ? ` <span class="muted small">${esc(i.category)}</span>` : ''}
         ${levelsLine(i)}<div class="small muted">${s.inStore} in store · ${s.out} out · ${s.oos} need repair · ${s.reserved} reserved${i.location ? ' · 📍 ' + esc(i.location) : ''}</div></div>
@@ -641,7 +672,7 @@
       <label style="display:flex;gap:.5rem;align-items:center;color:inherit;font-size:.95rem"><input type="checkbox" name="tracked" ${i.tracked ? 'checked' : ''}> <b>Track each one individually</b> <span class="muted small">(numbered #1, #2… each with its own QR code – e.g. bell tents)</span></label>
       <div class="two"><div><label>Purchase date (optional)</label><input type="date" name="purchased" value="${esc(i.purchased || '')}"></div>
       <div><label>Value of each one, $ (optional)</label><input name="value" inputmode="decimal" value="${i.value == null ? '' : i.value}" placeholder="e.g. 120.00"></div></div>
-      <div class="two"><div><label>Category</label><input name="category" value="${esc(i.category)}" placeholder="Camping, Cooking…"></div>
+      <div class="two"><div><label>Category</label><input name="category" value="${esc(i.category)}" placeholder="Camping, Cooking…" list="catlist"><datalist id="catlist">${categories().map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
       <div><label>Stored at</label><input name="location" value="${esc(i.location)}" placeholder="Shelf / cupboard"></div></div>
       <label>Warn me when fewer than this many are in store (optional; for items with states, only ones ready to go out count)</label><input type="number" name="minLevel" min="0" value="${i.minLevel || 0}">
       <label>Return checklist (one check per line, shown when returned)</label><textarea name="checklist" rows="3" placeholder="All pegs present&#10;No tears or holes&#10;Clean and dry">${esc(i.checklist)}</textarea>
@@ -994,6 +1025,7 @@
     editbooking: e => { const b = S.bookings.find(x => x.id === e.id); if (b) bookingForm(Object.assign({}, b), b); },
     cancel: async e => { if (!confirm('Cancel this booking?')) return; const r = await call('cancelBooking', e.id); if (r.ok) closeDlg(); else toast(r.error); },
     return: e => returnForm(e.id),
+    sheet: () => sheetForm(),
     newkit: () => kitForm(), editkit: e => kitForm(e.id),
     addkit: () => {
       const k = (S.kits || []).find(x => x.id === $('#mb-kit').value), m = Math.max(1, parseInt($('#mb-kitn').value, 10) || 1); if (!k) return;
@@ -1070,6 +1102,7 @@
   });
   document.addEventListener('change', async e => {
     if (e.target.dataset.role) { const r = await api('/api/admin', { action: 'setRole', id: e.target.dataset.role, role: e.target.value }); if (!r.ok) toast(r.error); loadAdmin(); }
+    if (e.target.id === 'catf') { catf = e.target.value; render(); }
     if (e.target.id === 'calitem') { cal.item = e.target.value; render(); }
     if (e.target.id === 'file' && e.target.files[0]) {
       const r = new FileReader();
