@@ -156,3 +156,7 @@ Every account now has an email address. It's required when setting up the group 
 ## Who is responsible
 
 Each booking shows **👤 Responsible: name** (the person who made it). They get the overdue reminders and are expected to make sure everything comes back. Admins, or the person currently responsible, can press **hand over** and choose another leader or admin (viewers can't be chosen); bundled items move together, and the change is logged. Event packing lists show who is responsible for the event's gear.
+
+## Purchase date and value
+
+Each item can have a **purchase date** and the **value of each one** in dollars (both optional). The item page shows "Bought 12 Mar 2024 · $349.50 each · $3,495.00 for all 10", the Items tab shows the total equipment value (and how many items have no value entered yet), and the items CSV gets Purchase date, Value each and Total value columns. They're included in backups automatically.

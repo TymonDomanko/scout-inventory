@@ -253,17 +253,25 @@
     if (!(total >= 1)) return { ok: false, error: 'Quantity must be at least 1.' };
     const required = data.checklistRequired === true || data.checklistRequired === 'on' || data.checklistMode === 'compulsory';
     if (required && !String(data.checklist || '').trim()) return { ok: false, error: 'Add at least one checklist line to make the checklist compulsory.' };
+    const bought = String(data.purchased || '').trim(); // purchase date and what each one cost (both optional)
+    if (bought && !/^\d{4}-\d\d-\d\d$/.test(bought)) return { ok: false, error: 'Purchase date should be a date.' };
+    const vs = String(data.value == null ? '' : data.value).replace(/[$,\s]/g, ''), val = vs === '' ? null : Number(vs);
+    if (val !== null && !(val >= 0 && val <= 10000000)) return { ok: false, error: 'Value should be a dollar amount, e.g. 120 or 119.95.' };
     let it = data.id && s.items.find(i => i.id === data.id);
     if (!it) { it = { id: uid(), issues: [], tasks: [], history: [] }; s.items.push(it); log(s, `Added ${name} (×${total})`, today); }
     Object.assign(it, { name, code: (data.code || '').trim(), category: (data.category || '').trim(),
       location: (data.location || '').trim(), total, minLevel: parseInt(data.minLevel, 10) || 0,
-      checklist: (data.checklist || '').trim(), checklistRequired: required, tracked: data.tracked === true || data.tracked === 'on', returnStates: parseStates(data.returnStates), notes: (data.notes || '').trim() });
+      checklist: (data.checklist || '').trim(), checklistRequired: required, tracked: data.tracked === true || data.tracked === 'on', returnStates: parseStates(data.returnStates), notes: (data.notes || '').trim(),
+      purchased: bought, value: val === null ? null : Math.round(val * 100) / 100 });
     { const names = it.returnStates || [], want = parseStates(data.readyStates).map(x => names.find(n => n.toLowerCase() === x.toLowerCase())).filter(Boolean); // blank = every state is ready
       it.readyStates = want.length >= names.length ? [] : want; }
     if (data.bundle) { it.bundle = String(data.bundle).trim().replace(/\s+/g, ' ').slice(0, 40); migrateBundles(s); } // old-style input
     if (Array.isArray(data.needs)) setNeeds(s, it, data.needs);
     return { ok: true, item: it };
   }
+  // What the equipment cost: per-item value x quantity owned. Items with no value entered are counted separately.
+  const itemWorth = it => (typeof it.value === 'number' ? Math.round(it.value * it.total * 100) / 100 : 0);
+  const totalValue = s => ({ total: Math.round(s.items.reduce((n, i) => n + itemWorth(i), 0) * 100) / 100, missing: s.items.filter(i => typeof i.value !== 'number').length });
   /* ---------- standard kits: a named list of items and quantities that can be added to a booking in one go ---------- */
   function saveKit(s, d, today) {
     s.kits = s.kits || []; const name = cleanName(d.name);
@@ -758,7 +766,7 @@
     log(s, `Maintenance done: ${it.name} – ${t.name}`, today); return { ok: true };
   }
 
-  const api = { setResponsible, saveKit, deleteKit, readyWarn, setReadyWarn, parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
+  const api = { itemWorth, totalValue, setResponsible, saveKit, deleteKit, readyWarn, setReadyWarn, parseStates, readyOf, levelsInStore, setLevels, moveState, planLines, digest, unitName, unitInfo, reportUnitIssue, scanCheckOut, migrateBundles, needsOf, companions, maxBookable, checklistLines, FAR, toISO, parse, addDays, diffDays, uid, newState, oos, holding, peak, available, stock,
     overdueReminder, taskDue, maintenanceList, alerts, saveItem, deleteItem, createBooking, createBookings, cancelBooking, editBooking, checkOut, checkOutMany, returnMany,
     returnBooking, reportIssue, resolveIssue, addTask, deleteTask, completeTask,
     savePatrol, deletePatrol, saveEvent, deleteEvent, saveEventPatrol, deleteEventPatrol, moveEventReturn, labelFor, membersFor, parseMembers };
